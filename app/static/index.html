@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pricing simulator · IntelliM</title>
+  <link rel="stylesheet" href="/static/font.css">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/dashboard.js" defer></script>
+</head>
+<body>
+  <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.6 2.6 0 1 1 4 2.2c-1 .6-1.5 1-1.5 2.3M12 17h.01"/></symbol>
+    <symbol id="reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M5 5l14 14M7 19h12V7"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="spark" viewBox="0 0 24 24"><path d="M10 3c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-9-9 7-1 8-2 9-9Z" fill="currentColor" stroke="none"/><path d="M19 2v6m-3-3h6"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+    <symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1c0-6 14-6 14 0v1m0-15a3.5 3.5 0 0 1 0 6m3 4q3 1 3 5"/></symbol>
+    <symbol id="time" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="hold" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/></symbol>
+    <symbol id="match" viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4"/></symbol>
+    <symbol id="annual" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-7 9 2 2 4-5"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap top">
+      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>IntelliM</div>
+      <div class="right">
+        <span class="demo">Demo data</span>
+        <button id="help-button"><svg><use href="#help"/></svg>How it works</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="row title">
+      <h1 class="ts-title">Pricing simulator</h1>
+      <button id="reset-button" disabled><svg><use href="#reset"/></svg>Reset demo</button>
+    </div>
+    <div id="loading" role="status">Loading the pricing comparison…</div>
+    <button id="retry" hidden>Try again</button>
+    <div id="workspace" hidden>
+      <section class="events" aria-label="What changed">
+        <article class="panel" id="revenue">
+          <div>
+            <h2>Monthly recurring revenue</h2>
+            <div class="numbers"><strong></strong><span class="drop"><svg><use href="#down"/></svg><span></span></span></div>
+            <p class="previous"></p>
+            <p class="event-note"><svg><use href="#users"/></svg><span></span></p>
+          </div>
+          <div class="chart" aria-hidden="true">
+            <div class="bars"><i></i><i></i></div><div class="axis"><span>Before</span><span>Now</span></div>
+          </div>
+        </article>
+        <article class="panel" id="rival">
+          <div>
+            <h2>Rival’s monthly price</h2>
+            <div class="numbers"><strong></strong><span class="drop"><svg><use href="#down"/></svg><span></span></span></div>
+            <p class="previous"></p>
+            <p class="event-note"><svg><use href="#time"/></svg><span></span></p>
+          </div>
+          <div class="chart" aria-hidden="true">
+            <div class="bars"><i></i><i></i></div><div class="axis"><span>Before</span><span>Now</span></div>
+          </div>
+        </article>
+      </section>
+      <section class="prompt" aria-labelledby="ask-title">
+        <h2 id="ask-title"><label for="question">Ask a what-if question</label></h2>
+        <form id="ask">
+          <svg class="spark"><use href="#spark"/></svg>
+          <input id="question" required maxlength="2000" autocomplete="off" placeholder="What if 7 customers switch to annual billing at 20% off?">
+          <button class="ts-button" type="submit"><span>Run scenario</span><svg><use href="#arrow"/></svg></button>
+        </form>
+        <div class="suggestions">
+          <span>Try</span>
+          <button data-question="What if 7 customers take the annual offer at 20% off?">7 annual signups at 20% off</button>
+          <button data-question="What if 16 customers stay when we match the rival?">16 stay if we match</button>
+          <button data-question="What if we give a 10% annual discount?">10% annual discount</button>
+        </div>
+        <p id="message" role="alert" hidden></p>
+      </section>
+      <section id="results" aria-labelledby="results-title">
+        <div class="row">
+          <h2 id="results-title">Next month’s outlook</h2>
+          <button id="edit"><svg><use href="#sliders"/></svg>Edit assumptions</button>
+        </div>
+        <p id="applied" hidden></p>
+        <div class="panel comparison">
+          <table>
+            <thead>
+              <tr>
+                <td>Pricing option</td>
+                <th scope="col"><span class="option"><svg><use href="#hold"/></svg>Hold price</span><small id="hold-term"></small></th>
+                <th scope="col"><span class="option"><svg><use href="#match"/></svg>Match rival</span><small id="match-term"></small></th>
+                <th scope="col"><span class="option"><svg><use href="#annual"/></svg>Annual offer</span><small id="annual-term"></small></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr id="mrr"><th scope="row">MRR<small>Monthly recurring revenue</small></th></tr>
+              <tr id="cash"><th scope="row">Cash collected<small>Includes annual prepayments</small></th></tr>
+              <tr id="customers"><th scope="row">Customers retained</th></tr>
+              <tr id="retention" hidden>
+                <th scope="row">At-risk customers kept</th>
+                <td id="held"></td><td id="matched"></td><td id="converted"></td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="finding" role="status"><svg><use href="#spark"/></svg><span id="summary"></span></div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="explanation" aria-labelledby="about-title">
+    <div class="row"><h2 id="about-title">How it works</h2><button aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
+    <h3>What changed?</h3>
+    <p id="evidence"></p>
+    <h3>What can I ask?</h3>
+    <p>Change how many customers stay, how many pay annually, or the annual discount. Each question starts from the demo defaults. Gemini reads your question and Python calculates the three options.</p>
+    <h3>Why does cash differ from MRR?</h3>
+    <p>An annual subscriber pays for 12 months upfront. The full payment goes into next month’s cash. One twelfth counts toward monthly recurring revenue (MRR).</p>
+    <p>This demo assumes full collection and no new customers. You can change the retention assumptions to test how sensitive the results are.</p>
+  </dialog>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <div class="row"><h2 id="editor-title">Edit assumptions</h2><button aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
+    <p id="cohort"></p>
+    <form id="manual">
+      <label>Stay if we hold price<input name="hold_retained" type="number" min="0" required></label>
+      <label>Stay if we match the rival<input name="match_retained" type="number" min="0" required></label>
+      <label>Switch to annual billing<input name="annual_signups" type="number" min="0" required></label>
+      <label>Stay monthly with the annual offer<input name="annual_offer_monthly_retained" type="number" min="0" required></label>
+      <label>Annual discount (%)<input name="annual_discount_percent" type="number" min="0" max="100" required></label>
+      <p role="alert" id="manual-error" hidden></p>
+      <button type="submit" class="ts-button">Update comparison</button>
+    </form>
+  </dialog>
+</body>
+</html>
