@@ -89,11 +89,13 @@ def connect(path: Path) -> sqlite3.Connection:
     return db
 
 
-def refresh(path: Path = DATABASE) -> dict:
+def refresh(path: Path = DATABASE, keys=None) -> dict:
     failures = {}
     path.parent.mkdir(exist_ok=True)
     with closing(connect(path)) as db, httpx.Client(timeout=12) as client:
         for key, source in SOURCES.items():
+            if keys is not None and key not in keys:
+                continue
             try:
                 response = client.get(source.url)
                 response.raise_for_status()
@@ -129,6 +131,15 @@ def market(path: Path = DATABASE) -> list[dict]:
                     **dict(rows[0]), "previous": dict(rows[1]) if len(rows) > 1 else None,
                 })
     return result
+
+
+def named_prices(question: str, entries: list[dict]) -> list[dict]:
+    """Resolve a vendor mention against the workspace's captured sources."""
+    names = {"competitors": r"\bcompetitors\.io\b|\bcompetitors\s+(?:team|business)\b",
+             "monetisation": r"\bmoneti[sz]ation(?:\s+ai|\.ai)?\b",
+             "chartmogul": r"\bchart[\s-]?mogul\b", "baremetrics": r"\bbare[\s-]?metrics\b"}
+    return [row for row in entries if "cents" in row and
+            re.search(names.get(row["source"], r"\b" + re.escape(row["name"]) + r"\b"), question, re.I)]
 
 
 if __name__ == "__main__":

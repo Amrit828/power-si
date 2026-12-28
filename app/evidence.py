@@ -3,19 +3,21 @@ import csv
 import io
 import json
 import os
+import re
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import PurePosixPath
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
-from app.accounts import SESSION, active, database
+from app.accounts import SESSION, active, database, tracked
 from app.feedback import classify
 from app.gemini import GeminiError, GeminiInterpreter, get_interpreter
 from app.provider_keys import overrides
+from app.radar import named_prices, refresh
 from app.scenarios import rounded_cents
 
 router = APIRouter(prefix="/api")
@@ -42,8 +44,9 @@ class KeyUpdate(BaseModel):
 
 
 class AnalysisQuestion(BaseModel):
-    question: str = Field(min_length=1, max_length=2000)
-    mode: Literal["historical", "scenario"]
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    mode: Literal["historical", "scenario"] | None = None
+    benchmark: str | None = None
 
 
 class HistoricalChart(BaseModel):
@@ -75,6 +78,37 @@ class ChangeAssumption(BaseModel):
     model_config = ConfigDict(extra="forbid")
     change_basis_points: int | None
     clarification: str | None
+
+
+class AnalysisPlan(ChangeAssumption):
+    intent: Literal["historical", "scenario", "competitors", "clarify"]
+    chart: Literal["mrr_history", "review_sentiment"] | None
+
+
+def route_question(question, interpreter, *, demo=False):
+    scope = (
+        "In the demo, scenario also includes pricing, discounts, retention and annual offers. "
+        "Historical means examining the simulated revenue drop, cancellations or reviews. "
+        if demo else
+        "Historical means asking about uploaded values or changes in the past. Scenario means "
+        "exploring a hypothetical change to overall MRR, including by matching a rival. "
+    )
+    return interpreter.structured(
+        "Classify a founder's question." + " " + scope +
+        "Choose competitors for questions about rival plan prices, price changes or comparisons "
+        "with our listed plan price. When the question asks about our performance and competitor "
+        "context together, choose historical. When it asks about hypothetical outcomes if we match "
+        "a rival, choose scenario. "
+        "For a scenario, extract only an explicit percentage change to overall MRR as signed "
+        "basis points. A 10% increase is 1000 and a 10% decline is -1000. Leave it null if the "
+        "percentage is missing or refers to pricing, churn, cash, or something other than overall "
+        "MRR. Ask for an explicit MRR percentage in that case. For historical intent, choose "
+        "review_sentiment if the focus is reviews or customer feedback and mrr_history if the "
+        "focus is revenue, or both topics are equally important. For mixed intents, unclear or "
+        "unrelated requests, choose clarify and ask one short clarifying question. Set fields "
+        "that don't apply to null. Return routing fields only, without answering the question.",
+        question, AnalysisPlan,
+    )
 
 
 def month_value(raw: str) -> str:
@@ -181,6 +215,43 @@ def tool(name: str, detail: str, status: str = "completed") -> dict:
     return {"tool": name, "detail": detail, "status": status}
 
 
+def benchmark_rows(question, entries, selected=None):
+    named = named_prices(question, entries)
+    if named:
+        return named
+    if re.search(r"\b(all|every)\b", question, re.I):
+        selected = None
+    return [entry for entry in entries if "cents" in entry and
+            (selected is None or entry["source"] == selected)]
+
+
+def pricing_report(entries, monthly_cents):
+    chart_data = {
+        "id": "competitor_prices", "label": "Published monthly plan prices (USD)",
+        "unit": "usd_cents", "kind": "bar",
+        "points": [{"label": "Our listed plan", "value": monthly_cents}] + [
+            {"label": f"{entry['name']} · {entry['plan']}", "value": entry["cents"]}
+            for entry in entries
+        ],
+    }
+    return {"competitors": entries, "charts": {chart_data["id"]: chart_data},
+            "selected_chart": chart_data["id"], "monthly_cents": monthly_cents}
+
+
+def price_trace(entries):
+    return [tool("Official pricing page", f"{row['name']} · {row['url']} · captured {row['observed_at']}")
+            for row in entries]
+
+
+@router.post("/competitors/refresh")
+def refresh_competitors(profile=Depends(signed_in)):
+    sources = {entry["source"] for entry in tracked(profile) if "cents" in entry}
+    if not sources:
+        raise HTTPException(422, "This workspace has no tracked official pricing pages.")
+    failures = refresh(keys=sources)
+    return {"updated": len(sources - failures.keys()), "failed": sorted(failures)}
+
+
 def review_periods(rows):
     counts = {}
     for row in rows:
@@ -208,22 +279,63 @@ def analyze(query: AnalysisQuestion, profile=Depends(signed_in),
     revenue = records.get("revenue", {}).get("rows", [])
     trace = [tool("SQLite", "Loaded the current workspace imports.")]
     sources = {kind: record["source"] for kind, record in records.items()}
-    if query.mode == "scenario":
-        if not revenue:
-            raise HTTPException(422, "Upload monthly revenue before running a what-if question.")
+    intent = query.mode
+    plan = None
+    if intent is None:
         try:
-            assumption = interpreter.structured(
-                "Extract an explicitly specified hypothetical percentage change to overall MRR. "
-                "Return signed basis points (up 10% is 1000). Only extract changes to overall MRR "
-                "and never infer the effect of a pricing or retention change. For other requests "
-                "set change_basis_points to null and ask for an explicit hypothetical MRR percentage.",
-                query.question, ChangeAssumption)
+            plan = route_question(query.question, interpreter)
         except GeminiError as exc:
-            return {"sources": sources, "trace": trace + interpreter.attempts, "error": str(exc)}
+            # Keep a narrow retrospective path available when provider quota is exhausted.
+            question = query.question.lower()
+            retrospective = re.search(r"\b(what (?:happened|changed)|why did|how did)\b", question)
+            conditional = re.search(r"\b(if|would|could|hypothetical|simulate|project)\b", question)
+            if not retrospective or conditional:
+                return {"sources": sources, "trace": trace + interpreter.attempts, "error": str(exc)}
+            intent = "historical"
+            trace.append(tool("Question routing", "Recognized a retrospective question locally."))
+        else:
+            intent = plan.intent
+            trace.append(tool("Question routing", f"{interpreter.model} · {intent}"))
+            if intent == "clarify":
+                return {"sources": sources, "trace": trace + interpreter.attempts,
+                        "error": plan.clarification or "Ask about past results or describe a hypothetical MRR change."}
+
+    if intent == "competitors":
+        entries = benchmark_rows(query.question, tracked(profile), query.benchmark)
+        if not entries:
+            return {"trace": trace + interpreter.attempts,
+                    "error": "No captured pricing observations for this competitor selection."}
+        return {**pricing_report(entries, profile["monthly_cents"]),
+                "trace": trace + interpreter.attempts + price_trace(entries)}
+
+    if intent == "scenario":
+        if not revenue:
+            if plan:
+                return {"sources": sources, "trace": trace + interpreter.attempts,
+                        "error": "Upload monthly revenue before running a what-if question."}
+            raise HTTPException(422, "Upload monthly revenue before running a what-if question.")
+        assumption = plan
+        if assumption is None:
+            try:
+                assumption = interpreter.structured(
+                    "Extract an explicitly specified hypothetical percentage change to overall MRR. "
+                    "Return signed basis points (up 10% is 1000). Only extract changes to overall MRR "
+                    "and never infer the effect of a pricing or retention change. For other requests "
+                    "set change_basis_points to null and ask for an explicit hypothetical MRR percentage.",
+                    query.question, ChangeAssumption)
+            except GeminiError as exc:
+                return {"sources": sources, "trace": trace + interpreter.attempts, "error": str(exc)}
         points = assumption.change_basis_points
         if points is None or not -10000 <= points <= 100000:
-            return {"sources": sources, "trace": trace + interpreter.attempts,
-                    "error": assumption.clarification or "Enter an explicit MRR change between −100% and +1,000%."}
+            entries = named_prices(query.question, tracked(profile))
+            if not entries and query.benchmark and re.search(r"\b(match|rival|competitor)\b", query.question, re.I):
+                entries = benchmark_rows(query.question, tracked(profile), query.benchmark)
+            return {**(pricing_report(entries, profile["monthly_cents"]) if entries else {}),
+                    "sources": sources, "trace": trace + interpreter.attempts + price_trace(entries),
+                    "error": ("The uploaded MRR totals don’t show how many subscribers would accept a price "
+                              "change. Specify an MRR percentage or use the Demo to model retention."
+                              if entries else assumption.clarification or
+                              "Enter an explicit MRR change between −100% and +1,000%.")}
         latest = revenue[-1]
         projected = rounded_cents(Decimal(latest["mrr_cents"]) * (10000 + points) / 10000)
         trace.extend(interpreter.attempts)
@@ -255,7 +367,10 @@ def analyze(query: AnalysisQuestion, profile=Depends(signed_in),
         raise HTTPException(422, "Upload revenue or reviews to analyze your workspace.")
     selected = next(iter(charts))
     chosen_by = "default"
-    if len(charts) > 1:
+    if plan and plan.chart in charts:
+        selected = plan.chart
+        chosen_by = interpreter.model
+    elif len(charts) > 1 and query.mode == "historical":
         try:
             choice = interpreter.structured(
                 "Choose review_sentiment for questions about customers, sentiment or reviews. "
@@ -268,7 +383,16 @@ def analyze(query: AnalysisQuestion, profile=Depends(signed_in),
             # The verified report remains available when model quota is exhausted.
             if any(word in query.question.lower() for word in ("reviews", "sentiment", "feedback")):
                 selected = "review_sentiment"
+    elif len(charts) > 1 and plan is None:
+        if any(word in query.question.lower() for word in ("reviews", "sentiment", "feedback")):
+            selected = "review_sentiment"
     trace.extend(interpreter.attempts)
     trace.append(tool("Chart selection", f"{charts[selected]['label']} · {chosen_by}"))
+    named = named_prices(query.question, tracked(profile))
+    entries = named or (benchmark_rows(query.question, tracked(profile), query.benchmark)
+                        if re.search(r"\b(competitor|rival|pricing)\b", query.question, re.I) else [])
+    if entries:
+        charts.update(pricing_report(entries, profile["monthly_cents"])["charts"])
+        trace.extend(price_trace(entries))
     return {"sources": sources, "trace": trace, "comparison": comparison, "reviews": reviews,
-            "charts": charts, "selected_chart": selected}
+            "charts": charts, "selected_chart": selected, "competitors": entries}

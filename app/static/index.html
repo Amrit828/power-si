@@ -12,7 +12,6 @@
 <body>
   <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.6 2.6 0 1 1 4 2.2c-1 .6-1.5 1-1.5 2.3M12 17h.01"/></symbol>
-    <symbol id="reset" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="M5 5l14 14M7 19h12V7"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
     <symbol id="spark" viewBox="0 0 24 24"><path d="M10 3c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-9-9 7-1 8-2 9-9Z" fill="currentColor" stroke="none"/><path d="M19 2v6m-3-3h6"/></symbol>
@@ -29,8 +28,9 @@
     <button id="history-button">Subscription history <span aria-hidden="true">↗</span></button>
     <a class="shop" target="_blank" rel="noopener" href="http://127.0.0.1:8011/">Product reviews ↗</a>
     <h2>Competitor radar</h2>
-    <p>Choose a monthly USD benchmark to test in the simulator.</p>
+    <p>Choose a USD benchmark or ask about competitor pricing.</p>
     <div id="benchmarks"></div>
+    <button id="refresh-prices" hidden>Refresh prices</button>
     <button id="scan" hidden>Scan for competitors</button>
     <p id="radar-status" role="status"></p>
   </aside>
@@ -47,37 +47,43 @@
     </div>
   </header>
   <main class="wrap">
-    <div class="row title">
+    <div class="title">
       <h1 class="ts-title">Revenue workspace</h1>
-      <button id="reset-button" disabled><svg><use href="#reset"/></svg>Reset demo</button>
     </div>
     <div id="data-mode" class="modes" aria-label="Data mode">
       <button id="tab-data" aria-pressed="false">My data</button>
       <button id="tab-demo" aria-pressed="true">Demo</button>
     </div>
+    <section class="prompt" aria-labelledby="ask-title">
+      <h2 id="ask-title"><label for="question">Ask Power SI</label></h2>
+      <form id="ask">
+        <svg class="spark" aria-hidden="true"><use href="#spark"/></svg>
+        <input id="question" required maxlength="2000" autocomplete="off" placeholder="What happened to MRR in December?">
+        <button class="ts-button" type="submit"><span>Ask</span><svg><use href="#arrow"/></svg></button>
+      </form>
+      <div class="row" id="chosen-benchmark" hidden><span></span><button id="clear-benchmark">Clear benchmark</button></div>
+      <div class="suggestions">
+        <span>Try</span>
+        <button data-question="What happened to MRR in December?">December MRR</button>
+        <button id="example-scenario" data-question="What if 7 customers take the annual offer at 20% off?">Annual offer</button>
+        <button data-question="Compare our listed plan with competitor prices.">Compare competitor prices</button>
+      </div>
+      <p id="message" role="alert" hidden></p>
+    </section>
     <section id="real-workspace" hidden aria-labelledby="data-title">
       <div class="row"><h2 id="data-title">Data sources</h2><button id="source-form-button" class="ts-button">Import data</button></div>
       <div id="data-sources" class="source-grid"></div>
-      <form id="analyze-form" class="panel">
-        <h2><label for="data-question">Ask about your data</label></h2>
-        <select id="analysis-mode" aria-label="Analysis mode">
-          <option value="historical">What happened?</option>
-          <option value="scenario">What if?</option>
-        </select>
-        <input id="data-question" type="text" maxlength="2000" required value="What changed in MRR and reviews?">
-        <button type="submit" class="ts-button">Analyze</button>
-        <small>Compare the latest two uploaded months or apply an explicit percentage change to MRR.</small>
-      </form>
       <p id="data-error" role="alert" hidden></p>
-      <section id="data-result" class="panel answer-panel" hidden aria-labelledby="answer-title">
+    </section>
+    <section id="data-result" class="panel answer-panel" hidden aria-labelledby="answer-title">
         <h2 id="answer-title">What the data shows</h2>
         <p id="data-answer"></p>
         <div id="review-detail"></div>
+        <div id="competitor-evidence"></div>
         <label id="chart-control">Chart <select id="data-chart-choice"></select></label>
         <div id="data-chart"></div>
         <p id="chart-basis"></p>
         <details><summary>Sources and tools used</summary><ul id="used-sources"></ul><ol id="data-trace"></ol></details>
-      </section>
     </section>
     <p id="provider-limit" role="status" hidden></p>
     <div id="loading" role="status">Loading the pricing comparison…</div>
@@ -108,31 +114,17 @@
           <a id="source" target="_blank" rel="noopener" hidden>Pricing page ↗</a>
         </article>
       </section>
-      <section class="prompt" aria-labelledby="ask-title">
-        <div class="modes"><button id="what-if" aria-pressed="true">What if?</button><button id="why" aria-pressed="false">What happened?</button></div>
-        <h2 id="ask-title"><label for="question">Ask a what-if question</label></h2>
-        <label id="shock" hidden>Simulate additional cancellations
+      <details id="demo-controls"><summary>Demo cancellation assumptions</summary>
+        <label id="shock">Additional simulated cancellations
           <input type="range" min="0" max="20" value="0" id="extra"><output id="impact"></output>
         </label>
-        <p class="basis">Model offers for 20 at-risk agencies. Each question starts with the demo retention assumptions.</p>
-        <form id="ask">
-          <svg class="spark"><use href="#spark"/></svg>
-          <input id="question" required maxlength="2000" autocomplete="off" placeholder="What if 7 customers switch to annual billing at 20% off?">
-          <button class="ts-button" type="submit"><span>Run scenario</span><svg><use href="#arrow"/></svg></button>
-        </form>
-        <div class="suggestions">
-          <span>Try</span>
-          <button data-question="What if 7 customers take the annual offer at 20% off?">7 annual signups at 20% off</button>
-          <button data-question="What if 16 customers stay when we match the rival?">16 stay if we match</button>
-          <button data-question="What if we give a 10% annual discount?">10% annual discount</button>
-        </div>
-        <p id="message" role="alert" hidden></p>
-      </section>
+      </details>
       <section id="diagnosis" class="panel" hidden aria-live="polite">
         <h2 id="loss"></h2><p id="explain-loss"></p>
         <h3>Negative reviews</h3><div id="sentiment"></div>
         <p id="topic"></p><h3>Suggested next step</h3><p id="advice"></p>
         <p id="method"></p>
+        <div id="diagnosis-competitors"></div>
         <details><summary>Sources and tools used</summary><ol id="diagnosis-trace"></ol></details>
         <a class="shop" href="http://127.0.0.1:8011/" target="_blank" rel="noopener">Read or post reviews ↗</a>
       </section>
@@ -228,7 +220,7 @@
     <p id="evidence"></p>
     <p>The four benchmarks come from public pricing pages. Each plan covers different features. Selecting a benchmark tests its price with Power SI’s assumed retention. A free plan models charging $0 to the retained group.</p>
     <h3>What can I ask?</h3>
-    <p>Choose What if to change retention or annual discounts. Choose What happened to inspect December losses and review trends. Use Product reviews to add feedback, then run the diagnosis again.</p>
+    <p>Ask about revenue, reviews, competitor pricing, or a hypothetical change. My data uses uploaded monthly revenue and reviews. Demo includes simulated subscriptions for retention and annual billing questions.</p>
     <h3>Why does cash differ from MRR?</h3>
     <p>An annual subscriber pays for 12 months upfront. The full payment goes into next month’s cash. One twelfth counts toward monthly recurring revenue (MRR).</p>
     <p>This demo assumes full collection and no new customers. You can change the retention assumptions to test how sensitive the results are.</p>

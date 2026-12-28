@@ -3,7 +3,6 @@ const askForm = byId("ask");
 const question = byId("question");
 const editor = byId("editor");
 const manual = byId("manual");
-const resetButton = byId("reset-button");
 const dollars = new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", trailingZeroDisplay: "stripIfInteger",
 });
@@ -13,15 +12,6 @@ let current;
 let selected;
 let demoContext;
 let profile;
-let diagnosing = false;
-
-const narrow = window.matchMedia("(max-width: 740px)");
-const fullPrompt = question.placeholder;
-function fitExample() {
-  question.placeholder = narrow.matches ? "What if 7 switch to annual?" : fullPrompt;
-}
-fitExample();
-narrow.addEventListener("change", fitExample);
 
 async function request(path, body) {
   const response = await fetch(path, body && {
@@ -70,6 +60,9 @@ function showContext(context) {
 
 function showBenchmark(entry) {
   selected = entry;
+  byId("chosen-benchmark").hidden = !entry;
+  byId("chosen-benchmark").querySelector("span").textContent = entry ?
+    entry.name + " · " + entry.plan + " · " + money(entry.cents) + "/month" : "";
   const card = byId("rival");
   const source = byId("source");
   for (const button of byId("benchmarks").children) {
@@ -86,7 +79,8 @@ function showBenchmark(entry) {
   card.querySelector("h2").textContent = entry.name + " · " + entry.plan;
   card.querySelector("strong").textContent = money(entry.cents) + " / mo";
   card.querySelector(".previous").textContent = entry.scope;
-  const previous = entry.previous ? " · Previously " + money(entry.previous.cents) : " · First observation";
+  const previous = entry.previous && entry.previous.cents !== entry.cents ?
+    " · Previously " + money(entry.previous.cents) : entry.previous ? " · Price unchanged" : " · First observation";
   card.querySelector(".event-note span").textContent = "Observed " + entry.observed_at.slice(0, 10) + previous;
   source.href = entry.url;
 }
@@ -114,26 +108,16 @@ async function loadBenchmarks() {
       const amount = document.createElement("strong");
       amount.textContent = money(entry.cents);
       button.append(entry.name, amount);
-      button.onclick = async () => {
-        setBusy(true);
-        try {
-          const data = {...current.assumptions, rival_price_cents: entry.cents};
-          const result = await request("/api/simulate", data);
-          await window.chooseData?.(false);
-          switchMode(false);
-          showBenchmark(entry);
-          question.value = "";
-          render(result, "Matching " + entry.name + " · " + entry.plan + " with the current retention assumptions.");
-          if (narrow.matches) byId("rival").scrollIntoView({block: "start"});
-        } catch (error) {
-          message("message", error.message);
-        } finally {
-          setBusy(false);
-        }
+      button.onclick = () => {
+        showBenchmark(entry);
+        if (!question.value.trim()) question.value = "Show the price and last observation for the selected benchmark.";
+        question.focus();
       };
       byId("benchmarks").append(button);
     }
     if (!entries.length) message("radar-status", "No matches yet. Try another scan.");
+    if (selected) showBenchmark(entries.find(entry => entry.source === selected.source) || null);
+    byId("refresh-prices").hidden = !profile || !entries.some(entry => entry.cents != null);
   } catch {
     message("radar-status", "Prices unavailable. Reload to retry.");
   }
@@ -207,7 +191,10 @@ function render(simulation, caption = "") {
 }
 
 function setBusy(busy) {
-  for (const control of document.querySelectorAll("#workspace button, #reset-button, #editor button, #benchmarks button, #scan, #extra")) {
+  for (const control of document.querySelectorAll(
+    "#ask button, #data-mode button, .suggestions button, #workspace button, #editor button, " +
+    "#benchmarks button, #scan, #extra, #refresh-prices, #clear-benchmark"
+  )) {
     control.disabled = busy;
   }
   question.readOnly = busy;
@@ -234,31 +221,43 @@ askForm.addEventListener("submit", async event => {
   const label = askForm.querySelector("button span");
   label.textContent = "Running…";
   try {
+    if (byId("tab-data").getAttribute("aria-pressed") === "true") {
+      await window.askImported(prompt, selected?.source);
+      return;
+    }
+    byId("data-result").hidden = true;
     const answer = await request("/api/ask", {
       question: prompt, benchmark: selected?.source, observed_at: selected?.observed_at,
-      mode: diagnosing ? "diagnose" : "auto",
-      extra_cancellations: diagnosing ? Number(byId("extra").value) : 0,
+      mode: "infer", extra_cancellations: Number(byId("extra").value),
     });
+    if (answer.pricing) {
+      byId("results").hidden = true;
+      byId("diagnosis").hidden = true;
+      window.renderReport(answer.pricing);
+      return;
+    }
     if (answer.diagnosis) {
-      byId("extra").value = answer.diagnosis.additional_cancellations;
-      switchMode(true, prompt);
+      byId("results").hidden = true;
       showDiagnosis(answer.diagnosis);
+      window.renderCompetitors(byId("diagnosis-competitors"), answer.competitors || []);
       window.showTools?.("diagnosis-trace", answer.trace);
       return;
     }
     if (!answer.simulation) {
       window.showTools?.("scenario-trace", answer.trace);
-      throw new Error(answer.validation_error || answer.interpretation.clarification);
+      throw new Error(answer.error || answer.validation_error || answer.interpretation?.clarification);
     }
-    switchMode(false, prompt);
+    showBenchmark(answer.benchmark || null);
+    byId("diagnosis").hidden = true;
+    byId("results").hidden = false;
     render(answer.simulation, prompt + " · " + answer.model);
     window.showTools?.("scenario-trace", answer.trace);
     showResults();
   } catch (error) {
     if (error.trace) window.showTools?.("scenario-trace", error.trace);
-    message("message", error.message + " Showing the last comparison.");
+    message("message", error.message);
   } finally {
-    label.textContent = diagnosing ? "Diagnose" : "Run scenario";
+    label.textContent = "Ask";
     setBusy(false);
   }
 });
@@ -270,12 +269,7 @@ for (const button of document.querySelectorAll("[data-question]")) {
     message("message");
   };
 }
-resetButton.onclick = () => {
-  byId("extra").value = 0;
-  switchMode(false);
-  showBenchmark(null);
-  render(baseline);
-};
+byId("clear-benchmark").onclick = () => showBenchmark(null);
 byId("history-button").onclick = () => byId("history").showModal();
 byId("help-button").onclick = () => byId("explanation").showModal();
 for (const button of document.querySelectorAll("[data-close]")) {
@@ -334,9 +328,9 @@ async function loadDemo() {
     }
     initTable();
     render(baseline);
+    previewDrop();
     byId("loading").hidden = true;
     byId("workspace").hidden = false;
-    resetButton.disabled = false;
     await loadBenchmarks();
   } catch {
     byId("loading").textContent = "Couldn’t load the demo. Check the server connection.";
@@ -344,7 +338,6 @@ async function loadDemo() {
   }
 }
 byId("retry").onclick = loadDemo;
-const exampleDiagnosis = "What happened to our revenue in December?";
 function previewDrop() {
   const extra = Number(byId("extra").value);
   const lost = demoContext.previous_mrr_cents - demoContext.current_mrr_cents +
@@ -353,22 +346,6 @@ function previewDrop() {
   byId("diagnosis").hidden = true;
 }
 byId("extra").oninput = previewDrop;
-function switchMode(why, prompt) {
-  diagnosing = why;
-  byId("what-if").setAttribute("aria-pressed", String(!why));
-  byId("why").setAttribute("aria-pressed", String(why));
-  byId("shock").hidden = !why;
-  byId("results").hidden = why;
-  document.querySelector(".suggestions").hidden = why;
-  document.querySelector(".basis").hidden = why;
-  document.querySelector("#ask-title label").textContent = why ? "Investigate the drop" : "Ask a what-if question";
-  askForm.querySelector("button span").textContent = why ? "Diagnose" : "Run scenario";
-  question.value = prompt ?? (why ? exampleDiagnosis : "");
-  previewDrop();
-  message("message");
-}
-byId("what-if").onclick = () => switchMode(false);
-byId("why").onclick = () => switchMode(true);
 
 function showDiagnosis(data) {
   byId("loss").textContent = money(data.previous_mrr_cents) + " → " + money(data.current_mrr_cents) + " MRR";
@@ -438,7 +415,6 @@ function initAccount() {
     byId("account").textContent = "Sign out";
     byId("scan").hidden = false;
     for (const link of document.querySelectorAll(".shop")) link.href += "?company=" + profile.id;
-    document.querySelector("aside p").textContent = "Select a price to simulate. Open directory matches to check their fit.";
     message("radar-status", sessionStorage.getItem("notice"));
     sessionStorage.removeItem("notice");
   }
@@ -451,6 +427,17 @@ byId("scan").onclick = async () => {
     await loadBenchmarks();
     message("radar-status", scan.status + " Added " + scan.added + ".");
     if (selected) showBenchmark(selected);
+  } catch (error) { message("radar-status", error.message); }
+  finally { setBusy(false); }
+};
+byId("refresh-prices").onclick = async () => {
+  setBusy(true);
+  message("radar-status", "Reading official pricing pages…");
+  try {
+    const result = await request("/api/competitors/refresh", {});
+    await loadBenchmarks();
+    const failed = result.failed.length ? " Previous captures kept for " + result.failed.join(", ") + "." : "";
+    message("radar-status", "Refreshed " + result.updated + " pricing pages." + failed);
   } catch (error) { message("radar-status", error.message); }
   finally { setBusy(false); }
 };

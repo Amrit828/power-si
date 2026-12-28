@@ -1,5 +1,4 @@
 const datasetForm = byId("upload-source");
-const reportForm = byId("analyze-form");
 const keyForm = byId("keys-form");
 let report;
 
@@ -147,15 +146,19 @@ byId("suggest-chart").onclick = async () => {
 
 async function chooseData(real) {
   if (real && !profile) return authMode(true);
+  byId("data-result").hidden = true;
   byId("real-workspace").hidden = !real;
   byId("workspace").hidden = real;
-  byId("reset-button").hidden = real;
   byId("history-button").hidden = real;
   document.querySelector("aside .shop").hidden = real;
   document.querySelector(".period").hidden = real;
   byId("tab-data").setAttribute("aria-pressed", String(real));
   byId("tab-demo").setAttribute("aria-pressed", String(!real));
   document.querySelector(".demo").textContent = real ? "Imported data" : "Synthetic subscriptions";
+  const example = byId("example-scenario");
+  example.dataset.question = real ? "What if MRR grows 10% from the latest month?" :
+    "What if 7 customers take the annual offer at 20% off?";
+  example.textContent = real ? "10% MRR growth" : "Annual offer";
   if (real) await refreshSources();
 }
 byId("tab-data").onclick = () => chooseData(true);
@@ -284,10 +287,30 @@ datasetForm.onsubmit = async event => {
   } finally { button.disabled = false; }
 };
 
-byId("analysis-mode").onchange = () => {
-  byId("data-question").value = byId("analysis-mode").value === "historical" ?
-    "What changed in MRR and reviews?" : "What if MRR falls by 10%?";
-};
+function renderCompetitors(container, entries) {
+  container.replaceChildren();
+  if (!entries.length) return;
+  addText(container, "h3", "Competitor pricing observations");
+  const list = document.createElement("ul");
+  for (const row of entries) {
+    const item = addText(list, "li", row.name + " · " + row.plan + " · " +
+      money(row.cents) + "/month · captured " + row.observed_at.slice(0, 10) + ". ");
+    const source = addText(item, "a", "Official pricing page");
+    source.href = row.url;
+    source.target = "_blank";
+    source.rel = "noopener noreferrer";
+    if (row.previous) {
+      const previous = row.previous;
+      addText(item, "small", "Prior capture " + previous.observed_at.slice(0, 10) + " · " +
+        money(previous.cents) + "/month · " +
+        (previous.cents === row.cents ? "Same captured price" : "Price differs between captures"));
+    } else {
+      addText(item, "small", "First capture");
+    }
+    if (row.scope) addText(item, "small", row.scope);
+  }
+  container.append(list);
+}
 
 function renderReport(result) {
   const record = result.comparison;
@@ -319,8 +342,17 @@ function renderReport(result) {
         " reviews were classified negative.";
     }
   }
+  const competitors = result.competitors || [];
+  if (result.monthly_cents != null && !explanation) {
+    explanation = "Your workspace’s listed plan is " + money(result.monthly_cents) +
+      "/month. The benchmark uses published USD monthly prices for the listed plans.";
+  }
   byId("data-answer").textContent = result.error || explanation;
+  byId("answer-title").textContent = result.error ? "Analysis status" :
+    result.scenario ? "What-if projection" : result.comparison || result.reviews?.length ?
+    "What the data shows" : "Competitor price comparison";
   byId("review-detail").textContent = !result.error && record ? "Revenue totals show the change. Cancellations, downgrades and other causes require a billing breakdown." : "";
+  renderCompetitors(byId("competitor-evidence"), competitors);
   byId("data-result").hidden = false;
   report = result.charts || (result.chart ? {scenario: result.chart} : {});
   const choice = byId("data-chart-choice");
@@ -330,7 +362,7 @@ function renderReport(result) {
   choice.value = result.selected_chart || Object.keys(report)[0] || "";
   choice.onchange();
   message("chart-basis", Object.keys(report).length ?
-    "Chart values come from the selected dataset or the stated hypothetical change." : "");
+    "Open Chart values for the numbers used." : "");
   printSources(byId("used-sources"), result.sources || {});
   showTools("data-trace", [...(result.trace || []), ...(Object.keys(report).length ?
     [{tool: "Chart renderer", detail: "Rendered supplied values as a trend or comparison", status: "completed"}] : [])]);
@@ -341,19 +373,10 @@ byId("data-chart-choice").onchange = () => {
   if (chart) plot(byId("data-chart"), chart);
   else byId("data-chart").hidden = true;
 };
-reportForm.onsubmit = async event => {
-  event.preventDefault();
-  const button = reportForm.querySelector("button");
-  button.disabled = true;
+window.askImported = async (prompt, benchmark) => {
   message("data-error");
   byId("data-result").hidden = true;
-  try {
-    renderReport(await request("/api/analyze", {
-      mode: byId("analysis-mode").value, question: byId("data-question").value.trim(),
-    }));
-  } catch (error) {
-    message("data-error", error.message);
-  } finally { button.disabled = false; }
+  renderReport(await request("/api/analyze", {question: prompt, benchmark}));
 };
 
 function showKeyStatus(status) {
