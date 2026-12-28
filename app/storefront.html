@@ -44,7 +44,7 @@ const company = new URLSearchParams(location.search).get("company") || "demo";
 async function load(review) {
   form.querySelector("button").disabled = true;
   try {
-    const response = await fetch("/reviews/" + encodeURIComponent(company), review && {
+    const response = await fetch("./reviews/" + encodeURIComponent(company), review && {
       method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(review)
     });
     if (!response.ok) throw Error("Check the product link and review text.");

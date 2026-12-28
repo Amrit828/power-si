@@ -251,7 +251,7 @@ def run_competitor_analysis(ctx: dict, profile: dict, *, interpreter=None,
             comp_facts.append(f"{entry['name']}: {detail} ({label}, checked {entry['observed_at'][:10]}).")
             trace.extend(price_trace([entry]))
         else:
-            comp_facts.append(f"{entry['name']} is tracked, but no public pricing could be fetched automatically (blocked or unparseable).")
+            comp_facts.append(f"{entry['name']} has no public pricing saved in this workspace (blocked or unparseable).")
             trace.append(tool("Competitor directory", entry.get("citation", entry["url"])))
 
     # Add computed positioning statistics for paid fixed-price competitors.

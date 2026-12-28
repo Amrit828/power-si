@@ -1,0 +1,21 @@
+[submodule "upstream/b2b-saas-revenue-quality-churn-os"]
+	path = upstream/b2b-saas-revenue-quality-churn-os
+	url = https://github.com/mfidalgomartins/b2b-saas-revenue-quality-churn-os.git
+[submodule "upstream/changedetection.io"]
+	path = upstream/changedetection.io
+	url = https://github.com/dgtlmoon/changedetection.io.git
+[submodule "upstream/churnguard-ai"]
+	path = upstream/churnguard-ai
+	url = https://github.com/ShreyasDasari/churnguard-ai.git
+[submodule "upstream/competeAI-public"]
+	path = upstream/competeAI-public
+	url = https://github.com/yuvraj0028/competeAI-public.git
+[submodule "upstream/competitive-intelligence-agent-oss"]
+	path = upstream/competitive-intelligence-agent-oss
+	url = https://github.com/warpdotdev/competitive-intelligence-agent-oss.git
+[submodule "upstream/stripe-analytics-mcp"]
+	path = upstream/stripe-analytics-mcp
+	url = https://github.com/npow/stripe-analytics-mcp.git
+[submodule "upstream/watch2compete"]
+	path = upstream/watch2compete
+	url = https://github.com/maddydjie/watch2compete.git

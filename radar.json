@@ -1,0 +1,4 @@
+[
+  {"name":"Linear","kind":"pricing","url":"https://linear.app/pricing","tiers":["Basic","Business"],"heading":"h3","terms":"per user/month","billing":"Billed yearly"},
+  {"name":"Linear","kind":"changelog","url":"https://linear.app/changelog"}
+]

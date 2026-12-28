@@ -2,7 +2,18 @@
 
 FastAPI serves a single workspace for uploaded revenue, customer reviews and tracked competitor evidence. Ask questions in natural language and inspect the charts, sources and tools behind each answer.
 
-## Run locally
+## Run the integrated workspace
+
+For the CSV investigation, Market radar and daily forecasts, run these commands from the repository root with Git, uv and Node installed on Windows.
+
+```powershell
+.\setup.ps1
+.\start.ps1
+```
+
+Open [Customer retention](http://127.0.0.1:8765/) and choose **Try sample CSVs** or upload customer history and optional reviews. The [revenue workspace](http://127.0.0.1:8765/desk) shares account sessions with the analysis tools. See [the integration guide](SAAS.md) for CSV formats, source coverage and verification. Publisher page checks are off by default in this mode. Stripe is disconnected.
+
+## Run the standalone revenue workspace
 
 From PowerShell in this folder
 

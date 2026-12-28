@@ -213,7 +213,7 @@ def discover(profile, interpreter):
             status += " Keyword & search matches. Review relevance."
     with database() as db:
         added = save_competitors(db, profile["id"], chosen)
-    if chosen:
+    if chosen and radar.page_checks.get():
         fetched = refresh_discovered(chosen, interpreter=interpreter)
         if fetched["updated"]:
             status += f" Verified online pricing for {fetched['updated']} of {len(chosen)}."

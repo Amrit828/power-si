@@ -88,6 +88,8 @@ def test_workspace_answers_and_fallback(tmp_path, monkeypatch):
 
 def test_targeted_cohort_discount_price_raise_forecast_and_usage_equiv(tmp_path, monkeypatch):
     """Covers diverse questions via general composable tools without LLM."""
+    # Keep live registration results from crowding the seeded usage plan out of the comparison.
+    monkeypatch.setattr(accounts, "discover", lambda *_: {"added": 0, "status": "Offline fixture"})
     monkeypatch.setattr(accounts, "DB", tmp_path / "workspace.sqlite3")
     monkeypatch.setattr(radar, "DATABASE", tmp_path / "prices.sqlite3")
     monkeypatch.setattr(analysis_tools, "refresh_discovered", lambda entries, interpreter=None: {"updated": 0, "failed": [], "models": {}})

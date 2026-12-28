@@ -6,6 +6,9 @@ const dollars = new Intl.NumberFormat("en-US", {
 });
 const money = cents => dollars.format(cents / 100);
 let profile;
+const integrated = location.pathname === "/desk";
+let pageChecks = !integrated;
+byId("analytics-links").hidden = !integrated;
 
 async function request(path, body) {
   const response = await fetch(path, body && {
@@ -95,6 +98,7 @@ askForm.onsubmit = async event => {
 };
 async function loadWorkspace() {
   try {
+    if (integrated) pageChecks = (await request("/health")).page_monitor;
     profile = (await request("/api/session")).profile;
     if (profile) {
       byId("company-name").textContent = profile.company;
@@ -182,12 +186,13 @@ async function loadBenchmarks() {
         const editBtn = document.createElement("button");
         editBtn.textContent = entry.cents == null ? "Record price" : "Edit price";
         editBtn.onclick = () => window.openPrice(entry);
-        actions.append(fetchBtn, editBtn);
+        if (pageChecks) actions.append(fetchBtn);
+        actions.append(editBtn);
         card.append(actions);
       }
       list.append(card);
     }
-    byId("refresh-prices").hidden = !entries.length;
+    byId("refresh-prices").hidden = !pageChecks || !entries.length;
     if (!entries.length) message("radar-status", "No tracked competitors yet. Run a scan.");
   } catch (error) { message("radar-status", error.message); }
 }

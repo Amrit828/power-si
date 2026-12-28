@@ -454,3 +454,6 @@ main details li { padding-block: 3px; }
   #diagnosis { padding: 14px; }
   #sentiment label { gap: 6px; }
 }
+#analytics-links { display:flex; flex-wrap:wrap; grid-column:1/-1; gap:10px 16px; margin:12px 10px; }
+#analytics-links a { color:#e4eaf2; font-size:.9rem; }
+#analytics-links a:hover { color:#e8c97a; }

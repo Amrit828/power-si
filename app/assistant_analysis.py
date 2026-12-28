@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
 
 from app.accounts import tracked
+from app.radar import page_checks
 from app.analysis_tools import (run_cohort_scenario, run_competitor_analysis,
                                 run_mrr_percent_scenario, run_revenue_analysis,
                                 run_review_analysis)
@@ -355,7 +356,7 @@ def _execute_plan(plan: ToolPlan, ctx: dict, profile: dict, records: dict,
         elif call.name == "competitor_benchmark":
             out = run_competitor_analysis(
                 ctx, profile, interpreter=interpreter,
-                requested=call.competitors, question=question, auto_fetch=True,
+                requested=call.competitors, question=question, auto_fetch=page_checks.get(),
                 recommend_discounts=bool(call.recommend_discounts or (asks_discount_advice and not has_explicit_pct)),
             )
         elif call.name == "cohort_adjustment":
