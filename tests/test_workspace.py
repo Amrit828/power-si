@@ -63,18 +63,27 @@ def test_failover_across_providers():
     calls = []
 
     def provider(request):
-        calls.append(request.url.path)
-        if request.url.host == "generativelanguage.googleapis.com":
+        key = request.headers["x-goog-api-key"]
+        calls.append((request.url.path, key))
+        if key != "third-key":
             return httpx.Response(429)
-        assert request.headers["authorization"] == "Bearer backup-key"
-        assert "x-goog-api-key" not in request.headers
         text = json.dumps({"focus": "pricing", "suggestion": "Interview customers."})
-        return httpx.Response(200, json={"output": [{"content": [{"type": "output_text", "text": text}]}]})
+        return httpx.Response(200, json={"candidates": [{
+            "finishReason": "STOP", "content": {"parts": [{"text": text}]},
+        }]})
 
-    routes = [("gemini", "second", "first-key"), ("openai", "third", "backup-key")]
+    routes = [("gemini", "first", "second-key"), ("gemini", "backup", "third-key")]
     with httpx.Client(transport=httpx.MockTransport(provider)) as client:
         model = GeminiInterpreter(client, "first-key", "first", routes)
         assert model.structured("Instructions", "Question", Advice).focus == "pricing"
-        assert model.model == "third"
-    assert calls == ["/v1beta/models/first:generateContent", "/v1beta/models/second:generateContent",
-                     "/v1/responses"]
+        assert model.model == "backup"
+        # Ensure raw key strings never leak into trace attempts.
+        trace_str = json.dumps(model.attempts)
+        assert "first-key" not in trace_str
+        assert "second-key" not in trace_str
+        assert "third-key" not in trace_str
+    assert calls == [
+        ("/v1beta/models/first:generateContent", "first-key"),
+        ("/v1beta/models/first:generateContent", "second-key"),
+        ("/v1beta/models/backup:generateContent", "third-key"),
+    ]

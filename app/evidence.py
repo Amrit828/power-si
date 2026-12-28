@@ -10,14 +10,13 @@ from pathlib import PurePosixPath
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.accounts import SESSION, active, database, tracked
+from app.accounts import active, database, tracked
 from app.feedback import classify
 from app.gemini import GeminiError, GeminiInterpreter, get_interpreter
 from app.pricing_fetch import fetch_and_save, refresh_discovered
-from app.provider_keys import overrides
 from app.radar import SOURCES, named_prices, refresh
 from app.scenarios import rounded_cents
 
@@ -36,12 +35,6 @@ class SourceInput(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     csv: str = Field(min_length=1, max_length=UPLOAD_LIMIT)
     url: str | None = Field(default=None, max_length=2000)
-
-
-class KeyUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    gemini: SecretStr | None = Field(default=None, max_length=500)
-    openai: SecretStr | None = Field(default=None, max_length=500)
 
 
 class AnalysisQuestion(BaseModel):
@@ -192,25 +185,6 @@ def save_source(kind: Source, data: SourceInput, profile=Depends(signed_in)):
                       ON CONFLICT(company,kind) DO UPDATE SET payload=excluded.payload""",
                    (profile["id"], kind, json.dumps({"source": source, "rows": rows})))
     return source
-
-
-@router.get("/provider-keys")
-def key_index(request: Request, _profile=Depends(signed_in)):
-    configured = overrides(request.cookies.get(SESSION, ""))
-    return {provider: "Session key" if provider in configured else
-            "Server key" if os.getenv(f"{provider.upper()}_API_KEY", "").strip() else "No key"
-            for provider in ("gemini", "openai")}
-
-
-@router.post("/provider-keys")
-def save_keys(data: KeyUpdate, request: Request, profile=Depends(signed_in)):
-    changes = {key: val.get_secret_value().strip() if val else ""
-               for key, val in data if key in data.model_fields_set}
-    if any(key and (not key.isascii() or not key.isprintable() or any(c.isspace() for c in key))
-           for key in changes.values()):
-        raise HTTPException(422, "Paste a provider key without spaces.")
-    overrides(request.cookies.get(SESSION, ""), changes)
-    return key_index(request, profile)
 
 
 def tool(name: str, detail: str, status: str = "completed") -> dict:

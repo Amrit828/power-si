@@ -406,6 +406,25 @@ progress { width: 100%; accent-color: #bb573a; }
 .delta-row.base .delta-track i { background: #64748b; }
 .delta-row.pos .delta-track i { background: #098475; }
 .delta-row.neg .delta-track i { background: #bf3d34; }
+.chat-thread { display: grid; gap: 18px; margin-top: 14px; }
+.chat-turn { display: grid; gap: 8px; }
+.chat-user {
+  justify-self: end; max-width: min(680px, 88%);
+  background: #1a3a5c; color: #faf7f2; padding: 10px 15px;
+  border-radius: 14px 14px 4px 14px; font-size: .95rem;
+}
+.chat-assistant { display: block; margin-top: 0; }
+.chat-assistant h3 { margin: 0; font-size: 1rem; color: #1a3a5c; }
+.turn-chart-label { display: block; margin: 12px 0 4px; font-size: .88rem; color: var(--muted); }
+.turn-chart-select {
+  font: inherit; color: inherit; background: white; border: 1px solid #c9c6bf;
+  border-radius: 7px; padding: 5px 8px; margin-left: 6px;
+}
+#new-chat {
+  padding: 0 12px; min-height: 32px; font-size: .84rem;
+  border: 1px solid #d9e0ea; background: white; border-radius: 8px;
+}
+#new-chat:hover { border-color: #96b3fb; background: #f5f8ff; }
 #review-detail, #chart-basis, #plot-status { color: var(--muted); font-size: .9rem; }
 .answer-panel { margin-top: 12px; overflow-wrap: anywhere; }
 .answer-panel canvas { display: block; width: 100%; height: auto; max-height: 240px; margin-top: 12px; }

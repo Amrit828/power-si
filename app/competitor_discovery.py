@@ -13,7 +13,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict
 
 from app.gemini import GeminiError
-from app.pricing_fetch import _gemini_grounded_search, _openai_grounded_search, safe_https_url
+from app.pricing_fetch import _gemini_grounded_search, safe_https_url
 
 SKIP_HOSTS = {
     "g2.com", "capterra.com", "softwareadvice.com", "getapp.com", "trustradius.com",
@@ -62,12 +62,9 @@ def discover_via_web_search(profile: dict, interpreter, *, limit: int = 5) -> li
     )
     summary_text = ""
     citations: list[dict] = []
-    for provider, model, key in interpreter.routes:
+    for _provider, model, key in interpreter.routes:
         try:
-            if provider == "openai":
-                summary_text, citations = _openai_grounded_search(interpreter.client, model, key, query)
-            else:
-                summary_text, citations = _gemini_grounded_search(interpreter.client, model, key, query)
+            summary_text, citations = _gemini_grounded_search(interpreter.client, model, key, query)
             if summary_text and citations:
                 break
         except (httpx.HTTPError, KeyError, IndexError, ValueError):

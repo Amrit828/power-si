@@ -27,14 +27,16 @@
         <button id="help-button">How it works</button>
         <button id="account">Sign in</button>
         <button id="register" class="ts-button">Register</button>
-        <button id="api-settings" hidden>API settings</button>
       </div>
     </div>
   </header>
   <main class="wrap">
     <div class="title"><h1 class="ts-title">Revenue workspace</h1></div>
     <section class="prompt" aria-labelledby="ask-title">
-      <h2 id="ask-title"><label for="question">Ask your workspace</label></h2>
+      <div class="row">
+        <h2 id="ask-title"><label for="question">Ask your workspace</label></h2>
+        <button id="new-chat" type="button" hidden>New chat</button>
+      </div>
       <form id="ask">
         <span class="spark" aria-hidden="true">✦</span>
         <input id="question" required maxlength="2000" autocomplete="off" placeholder="What changed in revenue last month?">
@@ -55,6 +57,7 @@
       <p id="data-error" role="alert" hidden></p>
     </section>
     <p id="provider-limit" role="status" hidden></p>
+    <section id="chat-thread" class="chat-thread" aria-label="Conversation history" hidden></section>
     <section id="data-result" class="panel answer-panel" hidden aria-labelledby="answer-title">
       <div class="row"><h2 id="answer-title">Workspace answer</h2><span id="question-kind" class="kind-pill" hidden></span></div>
       <div id="data-answer" class="answer-body" aria-live="polite"></div>
@@ -78,16 +81,6 @@
       </label>
       <p>Importing again replaces this dataset for your workspace.</p>
       <button class="ts-button">Import</button><p id="upload-error" role="status"></p>
-    </form>
-  </dialog>
-  <dialog id="keys-dialog" aria-labelledby="keys-title">
-    <div class="row"><h2 id="keys-title">API settings</h2><button data-close>Close</button></div>
-    <form id="keys-form" autocomplete="off">
-      <p>Keys apply to this sign-in for up to eight hours and clear on sign-out or server restart.</p>
-      <label>Gemini <small id="gemini-status"></small><input type="password" name="gemini" maxlength="500" autocomplete="off"></label>
-      <label>OpenAI <small id="openai-status"></small><input type="password" name="openai" maxlength="500" autocomplete="off"></label>
-      <button type="submit" class="ts-button">Save keys</button>
-      <button type="button" id="clear-keys">Clear session keys</button><p id="keys-result" role="status"></p>
     </form>
   </dialog>
   <dialog id="price-dialog" aria-labelledby="price-title">

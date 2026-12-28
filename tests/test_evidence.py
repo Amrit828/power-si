@@ -45,7 +45,8 @@ def test_workspace_answers_and_fallback(tmp_path, monkeypatch):
 
         def structured(self, instruction, question, schema):
             if schema is assistant_analysis.ToolPlan:
-                return schema(**plans[question])
+                key = json.loads(question)["question"] if question.startswith("{") else question
+                return schema(**plans[key])
             return schema(answer=" ".join(json.loads(question)["verified_facts"]))
 
     with TestClient(app) as client:

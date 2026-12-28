@@ -1,5 +1,4 @@
 const datasetForm = byId("upload-source");
-const keyForm = byId("keys-form");
 const priceForm = byId("price-form");
 let priceSource;
 let report;
@@ -44,11 +43,11 @@ function showTools(id, trace = []) {
   const limited = trace.filter(item => item.status === "HTTP 429");
   if (limited.length) {
     const last = trace.slice(trace.indexOf(limited.at(-1)) + 1)
-      .find(item => ["gemini", "openai"].includes(item.tool) && item.status === "completed");
-    byId("provider-limit").textContent = "API limit reached for " + limited.map(item => item.detail).join(", ") +
-      (last ? ". Continued with " + last.detail + "." : ". Open API settings to check your configured keys.");
+      .find(item => item.tool === "gemini" && item.status === "completed");
+    byId("provider-limit").textContent = "Rate limit reached on " + limited.map(item => item.detail).join(", ") +
+      (last ? ". Rotated to " + last.detail + "." : ". Local fallback router was used.");
     byId("provider-limit").hidden = false;
-  } else if (trace.some(item => ["gemini", "openai"].includes(item.tool))) {
+  } else if (trace.some(item => item.tool === "gemini")) {
     byId("provider-limit").hidden = true;
   }
 }
@@ -513,41 +512,135 @@ function renderReport(result) {
   showTools("data-trace", [...(result.trace || []), ...(Object.keys(report).length ?
     [{tool: "Chart renderer", detail: "Rendered calculated evidence", status: "completed"}] : [])]);
 }
-byId("data-chart-choice").onchange = () => {
-  const chart = report[byId("data-chart-choice").value];
-  if (chart) plot(byId("data-chart"), chart);
-  else byId("data-chart").hidden = true;
-};
-window.askWorkspace = async prompt => {
-  byId("data-result").hidden = true;
-  renderReport(await request("/api/analyze", {question: prompt, previous_question: previousQuestion}));
-  previousQuestion = prompt;
-};
-function showKeyStatus(status) {
-  byId("gemini-status").textContent = status.gemini;
-  byId("openai-status").textContent = status.openai;
+function buildTurnCard(turnQuestion, result) {
+  const wrap = document.createElement("div");
+  wrap.className = "chat-turn";
+
+  const userBubble = addText(wrap, "div", turnQuestion);
+  userBubble.className = "chat-user";
+
+  const card = document.createElement("article");
+  card.className = "panel answer-panel chat-assistant";
+
+  const head = document.createElement("div");
+  head.className = "row";
+  addText(head, "h3", "Power SI");
+  const label = KIND_LABELS[result.question_kind];
+  if (label) addText(head, "span", label).className = "kind-pill";
+  card.append(head);
+
+  const body = document.createElement("div");
+  body.className = "answer-body";
+  renderAnswerBody(body, result);
+  card.append(body);
+
+  const assumptions = result.assumptions || [];
+  if (assumptions.length) {
+    const noteBox = document.createElement("div");
+    noteBox.className = "assumptions-box";
+    addText(noteBox, "strong", "Assumptions & context");
+    const ul = document.createElement("ul");
+    for (const item of assumptions) addText(ul, "li", item);
+    noteBox.append(ul);
+    card.append(noteBox);
+  }
+
+  if (result.competitors && result.competitors.length) {
+    const compDiv = document.createElement("div");
+    renderCompetitors(compDiv, result.competitors);
+    card.append(compDiv);
+  }
+
+  const charts = result.charts || {};
+  const chartIds = Object.keys(charts);
+  if (chartIds.length) {
+    const chartBox = document.createElement("div");
+    const select = document.createElement("select");
+    select.className = "turn-chart-select";
+    for (const [id, val] of Object.entries(charts)) select.add(new Option(val.label, id));
+    if (chartIds.length > 1) {
+      const lbl = document.createElement("label");
+      lbl.className = "turn-chart-label";
+      lbl.append("Chart ", select);
+      card.append(lbl);
+    }
+    select.value = result.selected_chart || chartIds[0];
+    select.onchange = () => { if (charts[select.value]) plot(chartBox, charts[select.value]); };
+    card.append(chartBox);
+    plot(chartBox, charts[select.value]);
+  }
+
+  const details = document.createElement("details");
+  addText(details, "summary", "Sources and tools used");
+  const traceList = document.createElement("ol");
+  for (const item of result.trace || []) {
+    addText(traceList, "li", [item.tool, item.detail, item.status].join(" · "));
+  }
+  details.append(traceList);
+  card.append(details);
+
+  wrap.append(card);
+  return wrap;
 }
-byId("api-settings").onclick = async () => {
-  byId("keys-dialog").showModal();
-  message("keys-result");
-  try { showKeyStatus(await request("/api/provider-keys")); }
-  catch (error) { message("keys-result", error.message); }
-};
-async function updateKeys(payload) {
-  const buttons = keyForm.querySelectorAll("button");
-  for (const button of buttons) button.disabled = true;
-  try {
-    showKeyStatus(await request("/api/provider-keys", payload));
-    keyForm.reset();
-    message("keys-result", "API settings updated. Run a question to verify provider access.");
-  } catch (error) { message("keys-result", error.message); }
-  finally {
-    for (const button of buttons) button.disabled = false;
+
+function updateLimitNotice(trace = []) {
+  const limited = trace.filter(item => item.status === "HTTP 429");
+  if (limited.length) {
+    const last = trace.slice(trace.indexOf(limited.at(-1)) + 1)
+      .find(item => item.tool === "gemini" && item.status === "completed");
+    byId("provider-limit").textContent = "Rate limit reached on " + limited.map(item => item.detail).join(", ") +
+      (last ? ". Rotated to " + last.detail + "." : ". Local fallback router was used.");
+    byId("provider-limit").hidden = false;
+  } else if (trace.some(item => item.tool === "gemini")) {
+    byId("provider-limit").hidden = true;
   }
 }
-keyForm.onsubmit = event => {
-  event.preventDefault();
-  const keys = Object.fromEntries(new FormData(keyForm));
-  updateKeys(Object.fromEntries(Object.entries(keys).filter(([, value]) => value.trim())));
+
+function renderTurns(turns) {
+  const thread = byId("chat-thread");
+  thread.replaceChildren();
+  byId("data-result").hidden = true;
+  for (const turn of turns) {
+    thread.append(buildTurnCard(turn.question, turn.response));
+  }
+  thread.hidden = !turns.length;
+  byId("new-chat").hidden = !turns.length;
+  if (turns.length) {
+    previousQuestion = turns.at(-1).question;
+    updateLimitNotice(turns.at(-1).response.trace || []);
+  }
+}
+
+window.loadChat = async () => {
+  try {
+    const data = await request("/api/chat");
+    renderTurns(data.turns || []);
+  } catch { /* Leave empty if signed out or unavailable */ }
 };
-byId("clear-keys").onclick = () => updateKeys({gemini: "", openai: ""});
+
+byId("new-chat").onclick = async () => {
+  try {
+    await fetch("/api/chat", {method: "DELETE"});
+    previousQuestion = null;
+    byId("chat-thread").replaceChildren();
+    byId("chat-thread").hidden = true;
+    byId("data-result").hidden = true;
+    byId("new-chat").hidden = true;
+    byId("provider-limit").hidden = true;
+    question.focus();
+  } catch (error) { message("message", error.message); }
+};
+
+window.askWorkspace = async prompt => {
+  const result = await request("/api/analyze", {question: prompt, previous_question: previousQuestion});
+  const thread = byId("chat-thread");
+  byId("data-result").hidden = true;
+  const card = buildTurnCard(prompt, result);
+  thread.append(card);
+  thread.hidden = false;
+  byId("new-chat").hidden = false;
+  previousQuestion = prompt;
+  question.value = "";
+  updateLimitNotice(result.trace || []);
+  card.scrollIntoView({behavior: "smooth", block: "nearest"});
+};

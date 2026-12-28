@@ -487,30 +487,8 @@ def _gemini_grounded_search(client: httpx.Client, model: str, key: str, query: s
     return text, citations
 
 
-def _openai_grounded_search(client: httpx.Client, model: str, key: str, query: str) -> tuple[str, list[dict]]:
-    payload = {
-        "model": model,
-        "tools": [{"type": "web_search"}],
-        "input": query,
-        "store": False,
-    }
-    response = client.post("https://api.openai.com/v1/responses",
-                           headers={"Authorization": f"Bearer {key}"}, json=payload)
-    response.raise_for_status()
-    text_parts = []
-    citations = []
-    for item in response.json().get("output", []):
-        for part in item.get("content", []):
-            if part.get("type") == "output_text":
-                text_parts.append(part.get("text") or "")
-                for ann in part.get("annotations", []):
-                    if ann.get("type") == "url_citation" and ann.get("url"):
-                        citations.append({"url": ann["url"], "title": ann.get("title") or ""})
-    return "".join(text_parts), citations
-
-
 def search_verified_pricing(entry: dict, interpreter) -> dict | None:
-    """Fallback: use provider-grounded web search and keep only real returned citations."""
+    """Fallback: use Gemini Google Search grounding and keep only real returned citations."""
     if not interpreter or not getattr(interpreter, "routes", None):
         return None
     domain = (urlsplit(entry.get("url") or "").hostname or entry.get("source") or "").removeprefix("www.")
@@ -522,12 +500,9 @@ def search_verified_pricing(entry: dict, interpreter) -> dict | None:
     )
     summary_text = ""
     citations: list[dict] = []
-    for provider, model, key in interpreter.routes:
+    for _provider, model, key in interpreter.routes:
         try:
-            if provider == "openai":
-                summary_text, citations = _openai_grounded_search(interpreter.client, model, key, query)
-            else:
-                summary_text, citations = _gemini_grounded_search(interpreter.client, model, key, query)
+            summary_text, citations = _gemini_grounded_search(interpreter.client, model, key, query)
             if summary_text and citations:
                 break
         except (httpx.HTTPError, KeyError, IndexError, ValueError):

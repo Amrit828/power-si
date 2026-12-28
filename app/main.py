@@ -29,8 +29,6 @@ app.include_router(analysis_router)
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request, exc):
-    if request.url.path == "/api/provider-keys":
-        return JSONResponse({"detail": "Check the format of the provider keys."}, status_code=422)
     if request.url.path in ("/api/register", "/api/login"):
         return JSONResponse({"detail": "Check your email, password length and company details."}, status_code=422)
     return await request_validation_exception_handler(request, exc)

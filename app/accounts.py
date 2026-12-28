@@ -16,7 +16,6 @@ from app import radar
 from app.competitor_discovery import discover_via_web_search
 from app.gemini import GeminiError, GeminiInterpreter, get_interpreter
 from app.pricing_fetch import latest_discovered, refresh_discovered
-from app.provider_keys import overrides
 from app.radar import DATA, market
 
 DB = DATA / "workspaces.sqlite3"
@@ -72,7 +71,6 @@ def digest(token):
 
 def session(db, company, request, response):
     token = secrets.token_urlsafe(32)
-    overrides(request.cookies.get(SESSION, ""), {"gemini": "", "openai": ""})
     db.execute("DELETE FROM sessions WHERE expires <= ? OR digest = ?",
                (time.time(), digest(request.cookies.get(SESSION, ""))))
     db.execute("INSERT INTO sessions VALUES (?, ?, ?)", (digest(token), company, time.time() + TTL))
@@ -263,7 +261,6 @@ def login(data: Credentials, request: Request, response: Response):
 
 @router.post("/logout")
 def logout(request: Request, response: Response):
-    overrides(request.cookies.get(SESSION, ""), {"gemini": "", "openai": ""})
     with database() as db:
         db.execute("DELETE FROM sessions WHERE digest=?", (digest(request.cookies.get(SESSION, "")),))
     response.delete_cookie(SESSION, path="/api")

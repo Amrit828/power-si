@@ -101,12 +101,12 @@ async function loadWorkspace() {
       byId("brand-name").textContent = profile.company;
       byId("register").hidden = true;
       byId("account").textContent = "Sign out";
-      byId("api-settings").hidden = false;
       byId("source-form-button").hidden = false;
       byId("scan").hidden = false;
       message("radar-status", sessionStorage.getItem("notice") || "");
       sessionStorage.removeItem("notice");
       await window.refreshSources();
+      await window.loadChat?.();
     } else {
       byId("data-sources").textContent = "Sign in or register to import your workspace data.";
     }
