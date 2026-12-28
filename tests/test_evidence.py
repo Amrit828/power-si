@@ -274,3 +274,36 @@ def test_competitor_discount_advice_never_invents_blanket_cut(tmp_path, monkeypa
     assert "reliability" in res["answer"]
     assert "discount_options" in res["charts"]
     assert any(s["title"] == "Targeted discount options" for s in res["sections"])
+
+
+def test_psychology_and_service_quality_questions_answer_directly(tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "DB", tmp_path / "workspace.sqlite3")
+    monkeypatch.setattr(radar, "DATABASE", tmp_path / "prices.sqlite3")
+    monkeypatch.setattr(analysis_tools, "refresh_discovered", lambda entries, interpreter=None: {"updated": 0, "failed": [], "models": {}})
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY_2", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY_3", raising=False)
+
+    with TestClient(app) as client:
+        assert register(client, company="Power SI", monthly_cents=5000).status_code == 200
+        assert client.post("/api/evidence/revenue", json={
+            "name": "mrr.csv", "csv": "month,mrr_usd\n2026-11,43680\n2026-12,38640\n",
+        }).status_code == 200
+        assert client.post("/api/evidence/reviews", json={
+            "name": "reviews.csv",
+            "csv": "date,stars,body\n2026-12-01,1,exports crash\n2026-12-02,1,app is slow\n2026-12-03,2,too expensive\n",
+        }).status_code == 200
+        with httpx.Client() as provider:
+            app.dependency_overrides[get_interpreter] = lambda: GeminiInterpreter(provider, "")
+            try:
+                res = client.post("/api/analyze", json={
+                    "question": "my customers are churning, identify the most probable psychological factors, and are my competitors offering better services than me?",
+                }).json()
+            finally:
+                del app.dependency_overrides[get_interpreter]
+
+    titles = [s["title"] for s in res["sections"]]
+    assert "Probable churn psychology (hypotheses)" in titles
+    assert "Service quality check" in titles
+    assert "Broken trust" in res["answer"]
+    assert "Cannot verify whether competitors offer better services" in res["answer"]

@@ -188,7 +188,7 @@ def local_plan_tools(question: str, ctx: dict, records: dict, prev_calls: list[d
     named_comps = _find_competitor_mentions(question, ctx["competitors"])
 
     asks_why = bool(re.search(r"\b(why|cause|reason|explain|happened)\b", q))
-    asks_reviews = bool(re.search(r"\b(review\w*|sentiment|feedback|complain\w*|unhappy|rating\w*|negative|issue\w*|bug\w*)\b", q))
+    asks_reviews = bool(re.search(r"\b(review\w*|sentiment|feedback|complain\w*|unhappy|rating\w*|negative|issue\w*|bug\w*|psycholog\w*|churn\w*)\b", q))
     asks_competitors = bool(named_comps) or bool(re.search(
         r"\b(competitor\w*|rival\w*|market|benchmark\w*|pricing|price\w*|charge\w*|cost\w*|match)\b", q))
     asks_discount_advice = bool(re.search(
@@ -339,6 +339,15 @@ def _execute_plan(plan: ToolPlan, ctx: dict, profile: dict, records: dict,
         r"(?:suggest|recommend|give(?:\s+me)?|what)\s+.{0,25}discount|should\s+(?:we|i)\s+discount)",
         question, re.I,
     ))
+    q = question.lower()
+    asks_psychology = bool(re.search(
+        r"\b(psycholog\w*|emotion\w*|feeling\w*|motiv\w*|behavio(?:u)?r\w*|trust|frustrat\w*|mindset|why.*churn\w*)\b",
+        q,
+    ))
+    asks_service_quality = bool(re.search(
+        r"(better\s+(?:service|product|feature|quality|value)|worse\s+than|better\s+than|feature\s+compar|outperform)",
+        q,
+    ))
     for call in plan.calls:
         # Guard: never allow the LLM to invent a blanket discount % when the user asked for discount advice.
         if (call.name == "cohort_adjustment" and call.discount_percent is not None
@@ -363,12 +372,14 @@ def _execute_plan(plan: ToolPlan, ctx: dict, profile: dict, records: dict,
                 forecast_months=max(0, min(12, call.forecast_months or 0)),
             )
         elif call.name == "review_summary":
-            out = run_review_analysis(ctx, start_month=start, end_month=end)
+            out = run_review_analysis(ctx, start_month=start, end_month=end,
+                                      include_psychology=asks_psychology)
         elif call.name == "competitor_benchmark":
             out = run_competitor_analysis(
                 ctx, profile, interpreter=interpreter,
                 requested=call.competitors, question=question, auto_fetch=page_checks.get(),
                 recommend_discounts=bool(call.recommend_discounts or (asks_discount_advice and not has_explicit_pct)),
+                asks_service_quality=asks_service_quality,
             )
         elif call.name == "cohort_adjustment":
             out = run_cohort_scenario(
@@ -391,8 +402,25 @@ def _execute_plan(plan: ToolPlan, ctx: dict, profile: dict, records: dict,
         if out.get("blocked"):
             return {**out, "sections": [{"title": "Check the scenario", "items": tool_facts}]}
         tool_recs = out.get("recommendations", [])
+        tool_hyps = out.get("hypotheses", [])
+        tool_service = out.get("service_notes", [])
+        facts.extend(tool_hyps)
+        facts.extend(tool_service)
         facts.extend(tool_facts)
         facts.extend(tool_recs)
+        if tool_hyps:
+            existing_h = next((s for s in sections if s["title"] == "Probable churn psychology (hypotheses)"), None)
+            if existing_h:
+                existing_h["items"].extend(tool_hyps)
+            else:
+                sections.insert(0, {"title": "Probable churn psychology (hypotheses)", "items": list(tool_hyps)})
+        if tool_service:
+            existing_s = next((s for s in sections if s["title"] == "Service quality check"), None)
+            if existing_s:
+                existing_s["items"].extend(tool_service)
+            else:
+                pos = 1 if sections and sections[0]["title"].startswith("Probable churn") else 0
+                sections.insert(pos, {"title": "Service quality check", "items": list(tool_service)})
         if tool_facts:
             title = SECTION_TITLES.get(call.name, "Analysis")
             existing = next((s for s in sections if s["title"] == title), None)

@@ -128,15 +128,36 @@ def run_revenue_analysis(ctx: dict, *, start_month: str | None = None, end_month
     return {"facts": facts, "charts": charts, "assumptions": assumptions, "trace": trace}
 
 
-def run_review_analysis(ctx: dict, *, start_month: str | None = None, end_month: str | None = None) -> dict:
+PSYCHOLOGY_BY_TOPIC = {
+    "reliability": (
+        "Broken trust & workflow disruption",
+        "bugs, crashes, or slowness erode confidence in data accuracy and create anxiety about relying on the product",
+    ),
+    "pricing": (
+        "Perceived value mismatch & price anchoring",
+        "when product friction rises or free rivals exist, the plan starts feeling unfair relative to perceived value",
+    ),
+    "support": (
+        "Feeling unheard & abandonment friction",
+        "slow or unresolved help during an issue amplifies frustration and accelerates switching intent",
+    ),
+    "other": (
+        "Unmet expectations or unclear value",
+        "feedback falls outside standard themes; short customer interviews are needed to uncover the exact driver",
+    ),
+}
+
+
+def run_review_analysis(ctx: dict, *, start_month: str | None = None, end_month: str | None = None,
+                        include_psychology: bool = False) -> dict:
     all_periods = ctx["reviews"]["periods"]
     if not all_periods:
         return {"facts": ["No customer reviews CSV is imported in this workspace."],
-                "charts": {}, "assumptions": [], "trace": []}
+                "charts": {}, "assumptions": [], "trace": [], "hypotheses": []}
     periods = _filter_range(all_periods, start_month, end_month)
     if not periods:
         return {"facts": [f"No uploaded reviews cover {start_month or ''} to {end_month or ''}."],
-                "charts": {}, "assumptions": [], "trace": []}
+                "charts": {}, "assumptions": [], "trace": [], "hypotheses": []}
     last = periods[-1]
     facts = [
         f"In {last['month']}, {last['negative']} of {last['total']} reviews were classified negative ({last['negative_percent']:g}%)."
@@ -144,11 +165,25 @@ def run_review_analysis(ctx: dict, *, start_month: str | None = None, end_month:
     if len(periods) > 1:
         first = periods[0]
         facts.append(f"Earlier in {first['month']}, {first['negative']} of {first['total']} reviews were negative ({first['negative_percent']:g}%).")
-    if last["topics"]:
-        ranked = sorted(last["topics"].items(), key=lambda pair: pair[1], reverse=True)
+    ranked = sorted(last["topics"].items(), key=lambda pair: pair[1], reverse=True) if last["topics"] else []
+    if ranked:
         breakdown = ", ".join(f"{name} ({count})" for name, count in ranked)
         facts.append(f"Negative review themes in {last['month']}: {breakdown}.")
     facts.append(f"Across all imported reviews, {ctx['reviews']['negative']} of {ctx['reviews']['total']} were negative.")
+
+    hypotheses: list[str] = []
+    assumptions = ["Review sentiment and topics are classified by star ratings and keywords (no raw review text sent to models)."]
+    if include_psychology and ranked:
+        total_neg = last["negative"]
+        for topic, count in ranked:
+            title, desc = PSYCHOLOGY_BY_TOPIC.get(topic, PSYCHOLOGY_BY_TOPIC["other"])
+            hypotheses.append(
+                f"{title} ({count} of {total_neg} negative reviews in {last['month']}, '{topic}'): {desc}."
+            )
+        assumptions.append(
+            "Psychological factors are labeled hypotheses derived from complaint themes, not proven causal findings."
+        )
+
     charts = {
         "review_sentiment": chart("review_sentiment", periods,
                                   "Share of reviews classified negative", "percent", "negative_percent"),
@@ -168,8 +203,9 @@ def run_review_analysis(ctx: dict, *, start_month: str | None = None, end_month:
         }
     return {
         "facts": facts,
+        "hypotheses": hypotheses,
         "charts": charts,
-        "assumptions": ["Review sentiment and topics are classified by star ratings and keywords (no raw review text sent to models)."],
+        "assumptions": assumptions,
         "trace": [tool("Review sentiment", f"Aggregated {len(periods)} month(s) of classified reviews.")],
     }
 
@@ -188,7 +224,8 @@ def _match_competitors(entries: list[dict], requested: list[str] | None, questio
 
 def run_competitor_analysis(ctx: dict, profile: dict, *, interpreter=None,
                             requested: list[str] | None = None, question: str = "",
-                            auto_fetch: bool = True, recommend_discounts: bool = False) -> dict:
+                            auto_fetch: bool = True, recommend_discounts: bool = False,
+                            asks_service_quality: bool = False) -> dict:
     """Pull verified online pricing for competitors, analyze positioning, and optionally suggest targeted discounts."""
     entries = list(ctx["competitors"])
     trace = []
@@ -280,8 +317,23 @@ def run_competitor_analysis(ctx: dict, profile: dict, *, interpreter=None,
             cheapest_above = min(above_us, key=lambda e: e["cents"])
             pct_below = round(100 * (cheapest_above["cents"] - listed_cents) / cheapest_above["cents"])
             pos_parts.append(f"You are {pct_below}% cheaper than {cheapest_above['name']} ({usd(cheapest_above['cents'])}/month).")
+        outliers = [e for e in paid_fixed if e["cents"] >= listed_cents * 5]
+        if outliers:
+            out_names = ", ".join(f"{e['name']} ({usd(e['cents'])}/mo)" for e in outliers)
+            pos_parts.append(f"Outlier alert: {out_names} is 5x+ your listed price and may be an adjacent enterprise tier rather than a direct peer.")
         facts.append(" ".join(pos_parts))
     facts.extend(comp_facts)
+
+    service_notes: list[str] = []
+    if asks_service_quality:
+        service_notes.append(
+            "Cannot verify whether competitors offer better services yet: this workspace only captures "
+            "published prices and short scope blurbs (no rival feature matrices, uptime/SLAs, or competitor reviews)."
+        )
+        service_notes.append(
+            "What can be compared now: on price alone, your plan is competitive against captured fixed-price peers. "
+            "To compare service quality directly, upload competitor review data or feature checklists."
+        )
 
     charts: dict = {}
     if len(priced_points) > 1:
@@ -364,6 +416,7 @@ def run_competitor_analysis(ctx: dict, profile: dict, *, interpreter=None,
     return {
         "facts": facts,
         "recommendations": recommendations,
+        "service_notes": service_notes,
         "competitors": selected,
         "charts": charts,
         "assumptions": assumptions,
