@@ -4,3 +4,15 @@
 __pycache__/
 .pytest_cache/
 .taste-skill/
+data/*.sqlite3*
+
+.bridge/
+node_modules/
+private/
+.ruff_cache/
+*.log
+*.pyc
+data/runtime.db*
+data/illustrations/
+data/saas-models/
+data/workspaces/

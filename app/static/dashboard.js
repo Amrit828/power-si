@@ -1,23 +1,14 @@
 const byId = id => document.getElementById(id);
 const askForm = byId("ask");
 const question = byId("question");
-const editor = byId("editor");
-const manual = byId("manual");
-const resetButton = byId("reset-button");
 const dollars = new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", trailingZeroDisplay: "stripIfInteger",
 });
 const money = cents => dollars.format(cents / 100);
-let baseline;
-let current;
-
-const narrow = window.matchMedia("(max-width: 740px)");
-const fullPrompt = question.placeholder;
-function fitExample() {
-  question.placeholder = narrow.matches ? "What if 7 switch to annual?" : fullPrompt;
-}
-fitExample();
-narrow.addEventListener("change", fitExample);
+let profile;
+const integrated = location.pathname === "/desk";
+let pageChecks = !integrated;
+byId("analytics-links").hidden = !integrated;
 
 async function request(path, body) {
   const response = await fetch(path, body && {
@@ -31,7 +22,9 @@ async function request(path, body) {
   const data = await response.json();
   if (!response.ok) {
     const detail = typeof data.detail === "string" ? data.detail : data.detail?.[0]?.msg;
-    throw new Error(detail || "Check your inputs and try again.");
+    const error = new Error(detail || "Check your inputs and try again.");
+    error.trace = data.trace || [];
+    throw error;
   }
   return data;
 }
@@ -41,200 +34,183 @@ function message(id, text = "") {
   byId(id).hidden = !text;
 }
 
-function showChange(id, before, now, note) {
-  const card = byId(id);
-  card.querySelector("strong").textContent = money(now);
-  card.querySelector(".drop span").textContent = Math.round(100 * (before - now) / before) + "%";
-  card.querySelector(".previous").textContent = "Down from " + money(before);
-  card.querySelector(".event-note span").textContent = note;
-  card.querySelector(".bars i:last-child").style.height = (100 * now / before) + "%";
-}
-
-function showContext(context) {
-  const rival = context.competitor_evidence;
-  const lost = context.previous_customers - context.current_customers;
-  showChange("revenue", context.previous_mrr_cents, context.current_mrr_cents,
-    `${lost} canceled · ${context.current_customers} customers left`);
-  showChange("rival", rival.previous_price_cents, rival.current_price_cents,
-    `Price cut seen ${rival.first_seen_days_before_drop} days before the drop`);
-  byId("evidence").textContent =
-    `In this fictional example, agencies account for ${context.agency_cancellations} of ${lost} cancellations. ` +
-    `${context.billing_signal} The rival’s price cut is one possible explanation. The timing alone cannot establish the cause.`;
-}
-
-function initTable() {
-  for (const id of ["mrr", "cash", "customers"]) {
-    for (const option of baseline.scenarios) {
-      const cell = byId(id).insertCell();
-      cell.dataset.option = option.scenario;
-      cell.append(document.createElement("span"));
-      if (id !== "customers") {
-        const track = document.createElement("div");
-        track.className = "track";
-        track.setAttribute("aria-hidden", "true");
-        track.append(document.createElement("i"));
-        cell.append(track);
-      }
-    }
-  }
-}
-
-function updateRow(id, key) {
-  const highest = Math.max(...current.scenarios.map(option => option[key]));
-  for (const cell of byId(id).querySelectorAll("td")) {
-    const value = current.scenarios.find(option => option.scenario === cell.dataset.option)[key];
-    cell.querySelector("span").textContent = id === "customers" ? value : money(value);
-    if (id !== "customers") {
-      cell.classList.toggle("best", value === highest);
-      cell.querySelector("i").style.width = (highest ? 100 * value / highest : 0) + "%";
-    }
-  }
-}
-
-function summarize(options) {
-  const names = {hold_price: "Holding price", match_rival: "Matching the rival", annual_offer: "The annual offer"};
-  const ranked = [...options].sort((a, b) => b.ending_mrr_cents - a.ending_mrr_cents);
-  const [first, second] = ranked;
-  const gap = first.ending_mrr_cents - second.ending_mrr_cents;
-  let lead = `${names[first.scenario]} leads on MRR by ${money(gap)}.`;
-  if (!gap) {
-    lead = ranked[2].ending_mrr_cents === first.ending_mrr_cents
-      ? "All three options have the same MRR."
-      : `${names[first.scenario]} and ${names[second.scenario].toLowerCase()} tie for the highest MRR.`;
-  }
-  const highestCash = Math.max(...options.map(option => option.next_month_cash_cents));
-  const winners = options.filter(option => option.next_month_cash_cents === highestCash);
-  if (winners.length !== 1) return lead;
-  const subject = winners[0] === first && gap ? "It" : names[winners[0].scenario];
-  return `${lead} ${subject} brings in the most cash next month at ${money(highestCash)}.`;
-}
-
-function render(simulation, caption = "") {
-  current = simulation;
-  const assumptions = simulation.assumptions;
-  byId("hold-term").textContent = money(assumptions.monthly_price_cents) + " / month";
-  byId("match-term").textContent = money(assumptions.rival_price_cents) + " / month";
-  byId("annual-term").textContent = assumptions.annual_discount_percent + "% off yearly";
-  updateRow("mrr", "ending_mrr_cents");
-  updateRow("cash", "next_month_cash_cents");
-  updateRow("customers", "ending_customers");
-  byId("retention").hidden = !caption;
-  byId("held").textContent = assumptions.hold_retained + " monthly";
-  byId("matched").textContent = assumptions.match_retained + " monthly";
-  byId("converted").textContent =
-    `${assumptions.annual_signups} annual, ${assumptions.annual_offer_monthly_retained} monthly`;
-  byId("summary").textContent = summarize(simulation.scenarios);
-  message("applied", caption);
-  message("message");
-}
 
 function setBusy(busy) {
-  for (const control of document.querySelectorAll("#workspace button, #reset-button, #editor button")) {
-    control.disabled = busy;
-  }
+  for (const button of document.querySelectorAll("#ask button, .suggestions button")) button.disabled = busy;
   question.readOnly = busy;
-  for (const field of manual.querySelectorAll("input")) field.readOnly = busy;
-  byId("results").setAttribute("aria-busy", String(busy));
 }
-
-function showResults() {
-  if (byId("results").getBoundingClientRect().bottom > window.innerHeight) {
-    byId("results").scrollIntoView({block: "nearest"});
-  }
+const authForm = byId("auth-form");
+function authMode(register) {
+  byId("profile-fields").disabled = byId("profile-fields").hidden = !register;
+  byId("auth-title").textContent = register ? "Register your company" : "Sign in";
+  authForm.elements.password.autocomplete = register ? "new-password" : "current-password";
+  authForm.querySelector("button").textContent = register ? "Create workspace" : "Sign in";
+  message("auth-message");
+  byId("auth").showModal();
 }
-
-askForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  const prompt = question.value.trim();
-  if (!prompt) {
-    message("message", "Enter a question or choose an example.");
-    question.focus();
-    return;
-  }
-  message("message");
-  setBusy(true);
-  const label = askForm.querySelector("button span");
-  label.textContent = "Running…";
+byId("register").onclick = () => authMode(true);
+byId("account").onclick = async () => {
+  if (!profile) return authMode(false);
   try {
-    const answer = await request("/api/ask", {question: prompt});
-    if (!answer.simulation) {
-      throw new Error(answer.validation_error || answer.interpretation.clarification);
-    }
-    render(answer.simulation, prompt);
-    showResults();
-  } catch (error) {
-    message("message", error.message + " Showing the last comparison.");
-  } finally {
-    label.textContent = "Run scenario";
-    setBusy(false);
-  }
-});
-
-for (const button of document.querySelectorAll("[data-question]")) {
-  button.onclick = () => {
-    question.value = button.dataset.question;
-    question.focus();
-    message("message");
-  };
-}
-resetButton.onclick = () => {
-  question.value = "";
-  render(baseline);
+    await request("/api/logout", {});
+    location.reload();
+  } catch (error) { message("message", error.message); }
 };
-byId("help-button").onclick = () => byId("explanation").showModal();
+authForm.onsubmit = async event => {
+  event.preventDefault();
+  const data = Object.fromEntries(new FormData(authForm));
+  const registering = !byId("profile-fields").disabled;
+  if (registering) {
+    data.monthly_cents = Math.round(Number(data.price) * 100);
+    delete data.price;
+  }
+  const submit = authForm.querySelector("button");
+  submit.disabled = true;
+  message("auth-message", registering ? "Creating workspace and matching competitors…" : "Signing in…");
+  try {
+    const result = await request(registering ? "/api/register" : "/api/login", data);
+    sessionStorage.setItem("notice", result.status);
+    location.reload();
+  } catch (error) {
+    message("auth-message", error.message);
+  } finally { submit.disabled = false; }
+};
+
 for (const button of document.querySelectorAll("[data-close]")) {
   button.onclick = () => button.closest("dialog").close();
 }
-byId("edit").onclick = () => {
-  const data = current.assumptions;
-  byId("cohort").textContent = `These options apply to ${data.at_risk_customers} at-risk customers. The other ${data.current_customers - data.at_risk_customers} stay at ${money(data.monthly_price_cents)} per month.`;
-  for (const field of manual.querySelectorAll("input")) {
-    field.value = data[field.name];
-    if (field.name !== "annual_discount_percent") field.max = data.at_risk_customers;
-  }
-  message("manual-error");
-  editor.showModal();
-};
-manual.onsubmit = async event => {
-  event.preventDefault();
-  const data = {...current.assumptions};
-  for (const field of manual.querySelectorAll("input")) data[field.name] = field.valueAsNumber;
-  if (data.annual_signups + data.annual_offer_monthly_retained > data.at_risk_customers) {
-    message("manual-error", `Annual signups and monthly customers under the annual offer can total at most ${data.at_risk_customers}.`);
-    return;
-  }
-  setBusy(true);
-  let result;
-  try {
-    result = await request("/api/simulate", data);
-  } catch (error) {
-    message("manual-error", error.message);
-    return;
-  } finally {
-    setBusy(false);
-  }
-  if (!editor.open) return;
-  question.value = "";
-  render(result, "Using your edited assumptions.");
-  editor.close();
-  showResults();
-};
-
-async function loadDemo() {
-  byId("retry").hidden = true;
-  try {
-    const demo = await request("/api/demo");
-    baseline = demo.simulation;
-    showContext(demo.context);
-    initTable();
-    render(baseline);
-    byId("loading").hidden = true;
-    byId("workspace").hidden = false;
-    resetButton.disabled = false;
-  } catch {
-    byId("loading").textContent = "Couldn’t load the demo. Check the server connection.";
-    byId("retry").hidden = false;
-  }
+byId("help-button").onclick = () => byId("explanation").showModal();
+for (const button of document.querySelectorAll("[data-question]")) {
+  button.onclick = () => { question.value = button.dataset.question; question.focus(); message("message"); };
 }
-byId("retry").onclick = loadDemo;
-loadDemo();
+askForm.onsubmit = async event => {
+  event.preventDefault();
+  if (!profile) { authMode(false); return; }
+  const prompt = question.value.trim();
+  if (!prompt) return;
+  message("message");
+  setBusy(true);
+  const label = askForm.querySelector("button span");
+  label.textContent = "Asking…";
+  try { await window.askWorkspace(prompt); }
+  catch (error) { message("message", error.message); }
+  finally { label.textContent = "Ask"; setBusy(false); }
+};
+async function loadWorkspace() {
+  try {
+    if (integrated) pageChecks = (await request("/health")).page_monitor;
+    profile = (await request("/api/session")).profile;
+    if (profile) {
+      byId("company-name").textContent = profile.company;
+      byId("brand-name").textContent = profile.company;
+      byId("register").hidden = true;
+      byId("account").textContent = "Sign out";
+      byId("source-form-button").hidden = false;
+      byId("scan").hidden = false;
+      message("radar-status", sessionStorage.getItem("notice") || "");
+      sessionStorage.removeItem("notice");
+      await window.refreshSources();
+      await window.loadChat?.();
+    } else {
+      byId("data-sources").textContent = "Sign in or register to import your workspace data.";
+    }
+    await loadBenchmarks();
+  } catch (error) { message("message", error.message); }
+}
+function actualPricing(entry) {
+  if (entry.cents != null) {
+    return money(entry.cents) + "/mo" + (entry.plan && entry.plan !== "Listed plan" ? " · " + entry.plan : "");
+  }
+  if (entry.pricing_model === "usage_based") {
+    return entry.plan && entry.plan !== "Usage-based" ? entry.plan : (entry.summary || "Usage-based");
+  }
+  if (entry.pricing_model === "performance_based") {
+    return entry.plan && entry.plan !== "Performance-based" ? entry.plan : "Pay on recovered revenue";
+  }
+  if (entry.pricing_model === "custom_quote") {
+    return entry.plan && entry.plan !== "Custom quote" ? entry.plan : "Quote / demo required";
+  }
+  return "No public price captured";
+}
+
+function pricingMeta(entry) {
+  const hasObs = entry.cents != null || ["usage_based", "custom_quote", "performance_based"].includes(entry.pricing_model);
+  if (!hasObs) return "Direct fetch unavailable · record manually or add search key";
+  const label = entry.verification === "user reported" ? "User-reported" :
+    entry.verification === "verified web source" ? "Verified web source" : "Official pricing page";
+  const date = entry.observed_at ? " · " + entry.observed_at.slice(0, 10) : "";
+  return label + date;
+}
+
+async function loadBenchmarks() {
+  const list = byId("benchmarks");
+  list.replaceChildren();
+  if (!profile) return;
+  try {
+    const entries = await request("/api/competitors");
+    for (const entry of entries) {
+      const hasObs = entry.cents != null || ["usage_based", "custom_quote", "performance_based"].includes(entry.pricing_model);
+      const card = document.createElement("div");
+      card.className = "radar-card";
+      const link = document.createElement("a");
+      link.href = hasObs ? entry.url : (entry.citation || entry.url);
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      const name = document.createElement("span");
+      name.className = "radar-name";
+      name.textContent = entry.name + " ↗";
+      const price = document.createElement("strong");
+      price.className = hasObs ? "radar-price" : "radar-price missing";
+      price.textContent = actualPricing(entry);
+      const meta = document.createElement("small");
+      meta.textContent = pricingMeta(entry);
+      link.append(name, price, meta);
+      card.append(link);
+      if (!entry.curated) {
+        const actions = document.createElement("div");
+        actions.className = "radar-actions";
+        const fetchBtn = document.createElement("button");
+        fetchBtn.textContent = "Fetch";
+        fetchBtn.onclick = async () => {
+          fetchBtn.disabled = true;
+          message("radar-status", "Checking " + entry.name + " pricing online…");
+          try {
+            const res = await request("/api/competitors/fetch", {source: entry.source});
+            await loadBenchmarks();
+            message("radar-status", res.status === "updated" ?
+              "Updated " + entry.name + " (" + res.observation.pricing_model.replaceAll("_", " ") + ")." :
+              "No verified public price found for " + entry.name + ". You can record it manually.");
+          } catch (error) { message("radar-status", error.message); }
+          finally { fetchBtn.disabled = false; }
+        };
+        const editBtn = document.createElement("button");
+        editBtn.textContent = entry.cents == null ? "Record price" : "Edit price";
+        editBtn.onclick = () => window.openPrice(entry);
+        if (pageChecks) actions.append(fetchBtn);
+        actions.append(editBtn);
+        card.append(actions);
+      }
+      list.append(card);
+    }
+    byId("refresh-prices").hidden = !pageChecks || !entries.length;
+    if (!entries.length) message("radar-status", "No tracked competitors yet. Run a scan.");
+  } catch (error) { message("radar-status", error.message); }
+}
+byId("scan").onclick = async () => {
+  message("radar-status", "Scanning the company directory…");
+  try {
+    const result = await request("/api/competitors/scan", {});
+    await loadBenchmarks();
+    message("radar-status", result.status + " Added " + result.added + ".");
+  } catch (error) { message("radar-status", error.message); }
+};
+byId("refresh-prices").onclick = async () => {
+  message("radar-status", "Reading official pricing pages…");
+  try {
+    const result = await request("/api/competitors/refresh", {});
+    await loadBenchmarks();
+    message("radar-status", "Refreshed " + result.updated + " pages." +
+      (result.failed.length ? " Previous captures kept for " + result.failed.join(", ") + "." : ""));
+  } catch (error) { message("radar-status", error.message); }
+};
+loadWorkspace();

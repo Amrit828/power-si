@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Power SI · Business tools</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Cpath fill='none' stroke='%230a6178' stroke-width='5' d='M4 29V15M13 29V5M22 29V12M31 29V1'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/font.css"><link rel="stylesheet" href="/assets/desk.css">
+<link rel="stylesheet" href="/assets/examples.css">
+<link rel="stylesheet" href="/assets/analysis.css">
+<link rel="stylesheet" href="/assets/power.css">
+<script defer src="/assets/analysis.js"></script>
+<script defer src="/assets/desk.js"></script></head>
+<body class="tools">
+<aside>
+<a href="/" class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Power SI</a>
+<a href="/desk" class="return">← Revenue workspace</a>
+<nav class="extras"><a href="/">Why customers leave</a><a href="#radar">Market radar</a><a href="#decisions">Ledger &amp; forecast</a><a href="#data">Business data</a></nav>
+</aside>
+<header><div class="wrap bar"><span id="workspace-name">Power SI</span><a id="billing" href="#data">Business data</a></div></header>
+<main class="wrap">
+<div role="status" id="notice"></div>
+<section id="radar" hidden>
+<div class="title"><h1>Market radar</h1><button id="scan">Refresh news</button></div>
+<div class="sub" id="news-stamp">Loading recent activity…</div>
+<div class="switches" id="market-tabs" aria-label="Market information" role="group">
+<button data-panel="activity" aria-pressed="true">Recent activity</button>
+<button data-panel="discovery" aria-pressed="false">Watchlist</button>
+<button data-panel="mentions" aria-pressed="false">Sentiment</button>
+<button data-panel="prices" aria-pressed="false">Pricing</button>
+<button data-panel="releases" aria-pressed="false">Releases</button>
+<button data-panel="events" aria-pressed="false">Changes</button>
+</div>
+<div id="activity">
+<div class="news-controls">
+<select id="news-company" aria-label="Competitor"></select>
+<select id="news-category" aria-label="Activity type"></select>
+<select id="news-period" aria-label="Time range"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>
+</div>
+<div id="news-results" aria-live="polite"></div>
+</div>
+<div id="discovery" hidden>
+<div class="title"><h2>Competitor watchlist</h2><button id="rediscover" hidden>Find competitors again</button></div>
+<div id="progress" role="status"></div>
+<div id="rivals"></div>
+<details id="research" hidden>
+<summary>Check Google Search citations</summary>
+<button id="search-sources">Research sources</button>
+<div id="search-result" role="status"></div>
+</details>
+</div>
+<div class="sub" id="stamp" hidden></div>
+<div id="prices" hidden></div>
+<div id="releases" hidden></div>
+<div id="events" hidden></div>
+<div id="mentions" hidden><div id="feedback"></div>
+<button id="refresh-feedback">Refresh mentions</button>
+</div>
+</section>
+<section id="decisions" hidden>
+<div class="title"><h1>Ledger &amp; forecast</h1><label>Using <select id="analysis-source"><option value="business">Business metrics</option><option value="ledger">Subscription ledger</option><option value="example">Example data</option></select></label></div>
+<div id="analysis-tabs" class="switches" role="group" aria-label="Analysis">
+<button data-view="why" aria-pressed="true">What happened?</button>
+<button data-view="if" aria-pressed="false">What if?</button>
+<button data-view="ask" aria-pressed="false">Ask &amp; forecast</button>
+</div>
+<div id="analysis-work">
+<div id="analysis-controls" hidden>
+<span id="provenance"></span>
+<label>From <select id="analysis-from"></select></label>
+<label>To <select id="analysis-to"></select></label>
+<label id="tier-wrapper" hidden>Offer tier <select id="analysis-tier"></select></label>
+</div>
+<p id="analysis-error" role="alert"></p>
+<div id="analysis-why" aria-live="polite"></div>
+<div id="analysis-if" hidden></div>
+</div>
+<div id="analysis-ask" hidden>
+<p id="coverage"></p>
+<form id="question"><label for="prompt">Ask about your business or the market</label>
+<div class="row"><input id="prompt" required maxlength="1000" placeholder="What if we double ad spend?"><button>Ask</button></div>
+<div id="examples"></div><p id="llm-mode"></p></form>
+<div id="answer" aria-live="polite"></div>
+<div id="validation"></div>
+</div>
+</section>
+<section id="data" hidden>
+<h1>Business data</h1>
+<div id="data-tabs" class="switches" aria-label="Manage business data" role="group">
+<button data-panel="product-panel" aria-pressed="true">Product</button>
+<button data-panel="customer-panel" aria-pressed="false">Subscriptions</button>
+<button data-panel="daily-panel" aria-pressed="false">Daily metrics</button>
+</div>
+<div id="product-panel" class="single">
+<h2>Find competitors for your product</h2>
+<form id="startup">
+<div class="grid">
+<label>Startup name<input name="company" maxlength="150" autocomplete="organization"></label>
+<label>Public website<input name="website" maxlength="255" placeholder="yourcompany.com"></label>
+</div>
+<label>What does your product do?<textarea name="product" rows="3" maxlength="1200" placeholder="Describe the problem you solve and who uses the product."></textarea></label>
+<label>Customer segments<input name="segments" placeholder="Separate groups with commas"></label>
+<p>Saving starts competitor discovery. Gemini receives your public product details, customer segments and plan names. Keep these fields free of private data.</p>
+<button>Save product</button> <a id="watch-link" href="#radar">View market radar →</a></form>
+</div><div id="daily-panel" class="spread" hidden><div>
+<h2>1. Set up your forecast</h2>
+<form id="profile">
+<p>Enter monthly prices and costs in one currency.</p>
+<div class="grid" id="fields"></div>
+<label for="tiers">Tiers and prices, one per line</label>
+<textarea required id="tiers" rows="3" placeholder="Basic = 10&#10;Business = 16"></textarea>
+<button>Save profile</button></form></div><div>
+<h2>2. Import daily metrics</h2><p id="loaded"></p>
+<p>Upload a UTF-8 CSV with one row per day and tier. Empty fields preserve existing measurements.</p>
+<details><summary>CSV columns</summary><pre>day,tier,mrr,active,seats,trials,converted,failures,cancellations,usage</pre></details>
+<form id="upload"><input type="file" name="file" aria-label="Daily metrics CSV" required accept=".csv"><button>Import CSV</button></form>
+<div id="imports"></div>
+</div></div><div id="customer-panel" class="single" hidden>
+<h2>See which customers joined or left</h2>
+<p>Upload full snapshots for at least two dates. Use anonymized customer IDs, one row per customer per date. Missing accounts count as cancellations. Set at_risk to 1 or 0.</p>
+<a href="/api/analysis/example.csv" style="text-decoration:underline">Download example CSV ↓</a>
+<form id="ledger-upload"><label>Currency<input id="ledger-currency" required pattern="[A-Z]{3}" maxlength="3" value="USD"></label><label>Subscription CSV<input type="file" name="file" accept=".csv" required></label>
+<p id="ledger-note">This stays separate from daily metrics.</p>
+<button>Import ledger</button></form>
+<p>Importing a file leaves Stripe disconnected.</p>
+</div></section></main>
+<footer class="wrap">Power SI <a href="/docs">Analytics API ↗</a></footer>
+</body></html>

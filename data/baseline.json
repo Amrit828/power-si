@@ -1,0 +1,26 @@
+[
+  {
+    "source": "monetisation",
+    "observed_at": "2026-12-28T06:30:31.555626+00:00",
+    "cents": 9900,
+    "evidence": "on Starter, 199 USD on Growth and 599 USD on Scale when billed yearly (99, 399 and 1,199 USD month to month)"
+  },
+  {
+    "source": "baremetrics",
+    "observed_at": "2026-12-28T06:30:31.955195+00:00",
+    "cents": 4900,
+    "evidence": "Launch Ideal for new businesses and solo founders to monitor and analyze subscription analytics for strategic insights. STARTS AT: $ 49 / mo $0-360K ARR"
+  },
+  {
+    "source": "chartmogul",
+    "observed_at": "2026-12-28T06:30:32.462589+00:00",
+    "cents": 0,
+    "evidence": "Free $0 Up to $10K MRR"
+  },
+  {
+    "source": "competitors",
+    "observed_at": "2026-12-28T06:30:33.304808+00:00",
+    "cents": 19900,
+    "evidence": "Team For product marketing and sales teams that need the whole picture on their closest rivals. $99.50 USD per month $1,194 billed yearly $199 billed monthly 10 tracked competitors"
+  }
+]

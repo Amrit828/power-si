@@ -1,0 +1,101 @@
+[hidden]{display:none!important}
+#decisions .title label,#analysis-controls label{display:flex;align-items:center;gap:8px;min-width:0}
+#analysis-controls,#decisions .title label{font-size:13px;color:var(--ink-2)}
+#analysis-controls select,#analysis-source,#review-form select{padding:6px 8px;background:var(--surface);color:var(--ink);max-width:100%}
+.switches{display:flex;gap:25px;margin:16px 0 18px;border-bottom:1px solid var(--line-strong)}
+.switches button{background:none;color:var(--ink-2);padding:12px 0;border-radius:0;border-bottom:3px solid transparent;font-weight:500}
+.switches button:hover,.switches button[aria-pressed=true]{color:var(--accent-text);border-color:var(--accent)}
+.switches button[aria-pressed=true]{font-weight:650}
+#analysis-work a,#coverage a,#imports a{color:var(--accent-text);text-decoration:underline;overflow-wrap:anywhere}
+#analysis-controls{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+#provenance{margin-right:auto}
+#analysis-error:empty,#price-evidence:empty{display:none}
+#analysis-error{padding:14px;background:var(--neg-soft);color:var(--neg-text)}
+#decisions small,#llm-mode,#demo-provider{color:var(--ink-2);font-size:13px;line-height:1.45}
+#decisions .decline{color:var(--neg-text)}
+#decisions .gain{color:var(--pos-text)}
+.finding,.analysis-split,.comparison,.stress-preview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:5%}
+.finding,.answer-box{border-radius:12px;background:var(--surface-2);padding:clamp(20px,2.4vw,32px);margin-top:19px;overflow-wrap:anywhere}
+.finding{grid-template-columns:minmax(0,1.24fr) minmax(0,1fr);align-items:center}
+.finding h2,.answer-box h2{font-size:clamp(27px,2.65vw,36px);margin:0;line-height:1.14;text-wrap:balance}
+.finding p,.answer-box p{margin:12px 0;max-width:77ch;color:var(--ink);line-height:1.55}
+.finding button{margin-top:7px}
+p.next b{display:block;color:var(--accent-text);font-size:14px;margin-bottom:2px}
+.answer-box p:last-child{margin-bottom:0}
+.history{margin-top:8px}
+.history b{font:normal 24px var(--font-display)}
+.history small{display:block;margin-top:3px}
+.single{max-width:650px}
+#chart>b{font-size:14px}
+#chart svg{display:block;margin-top:12px}
+.trend{width:100%;margin-top:12px;fill:var(--ink-2);font-size:21px}
+#decisions th,#decisions td{padding:10px 5px;font-size:14px}
+#decisions th{font-size:13px;color:var(--ink-2);font-weight:500}
+#account-table{max-height:370px;overflow:auto}
+.review-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:19px 0 12px}
+.review-grid b,.review-grid small{display:block;margin-top:5px}
+.review-grid span{font-size:12px;color:var(--ink-2)}
+#analysis-why small+details{margin-top:14px}
+.stress-preview{margin-top:24px;align-items:center;padding:20px 0;border-top:1px solid var(--line-strong)}
+.stress-preview input{padding:0}
+.comparison{grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);margin-top:20px}
+#offer-results .answer-box{margin-top:0}
+#offer-results[aria-busy]{opacity:.65}
+.compare-table b{color:var(--accent-text)}
+#offer-question,#offer-form{margin:0}
+#offer-question .row,#offer-form .row,#question .row{gap:8px;flex-wrap:nowrap}
+#offer-question input,#question input{flex:1}
+#offer-form{margin-top:20px}
+#offer-form .grid{gap:8px 14px;margin-bottom:10px}
+#offer-form select,#review-form select{display:block;width:100%;margin-top:6px}
+#offer-form input{padding:8px 10px}
+#price-source{max-width:100%;text-overflow:ellipsis}
+#price-evidence,#advanced p{font-size:14px}
+#advanced{margin-top:18px}
+#offer-form input[type=checkbox]{display:inline;width:auto;margin-right:5px}
+#offer-form button[type=reset]{color:var(--accent-text);background:none}
+#analysis-ask{max-width:850px;margin:auto}
+#question{margin:15px 0}
+#question button{margin-top:0}
+#examples button{font-size:14px;margin:6px 0}
+#llm-mode{margin-top:4px}
+#answer .answer-box{margin:24px 0}
+#answer .answer-box+label{margin-bottom:8px}
+#validation{margin-top:14px}
+#data form:not(#startup):not(#profile){margin-top:12px}
+#progress p,#stamp,#data p{font-size:14px}
+#radar .price,#radar .release{padding:12px 0}
+#radar .meta{font-size:16px;padding-top:20px}
+#research{padding-bottom:14px}
+@media(max-width:860px){
+  .finding,.analysis-split,.comparison,.stress-preview{grid-template-columns:minmax(0,1fr)}
+  .history{max-width:500px;margin:22px auto 0;width:100%}
+  .stress-preview,.comparison{row-gap:16px}
+  #analysis-controls{gap:8px}
+  #analysis-controls label{gap:4px}
+  #provenance{width:100%}
+  #analysis-controls select{padding:6px 3px}
+  .switches{justify-content:space-between;gap:6px}
+  .switches button{font-size:clamp(12px,3.45vw,15px)}
+  #analysis-source{max-width:144px}
+  #offer-form .grid{grid-template-columns:1fr 1fr}
+  #offer-form label{font-size:13px}
+  #decisions th,#decisions td{font-size:13px}
+  #decisions .compare-table th{white-space:normal}
+  #decisions .title label{gap:5px}
+  #question .row button{margin:0}
+  #question input{flex-basis:0}
+  #offer-form .grid>*{min-width:0}
+  #analysis-controls select{font-size:12px}
+  #analysis-controls label{font-size:12px}
+  .trend{font-size:24px}
+}
+@media(max-width:400px){
+  #analysis-source{max-width:121px}
+  #decisions .title label{font-size:12px}
+  #analysis-controls{gap:6px}
+  #analysis-controls label{gap:3px}
+  .history small{display:block}
+  .review-grid{gap:5px}
+  .review-grid span{font-size:11px}
+}

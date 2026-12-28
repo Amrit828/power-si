@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customer retention · Power SI</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/font.css">
+<link rel="stylesheet" href="/assets/story.css">
+<script src="/assets/story.js" defer></script>
+</head>
+<body>
+<header><nav>
+<a href="/" class="brand"><span aria-hidden="true"><i></i><i></i><i></i></span>Power SI</a>
+<a href="/tools#data">Business data</a>
+<a href="/tools#radar">Market radar</a>
+<a href="/desk">Revenue workspace ↗</a>
+</nav></header>
+<main>
+<div class="top"><span id="company">Customer retention</span><button id="edit" hidden aria-expanded="false" aria-controls="inputs">Change files</button></div>
+<h1 id="headline">Track customer changes</h1>
+<p id="balance">Start with two or more dates. Power SI will measure the change, check reviews and compare competitor offers.</p>
+<form id="inputs" hidden>
+<details id="product-fields">
+<summary id="product-name">Add your product for competitor comparisons</summary>
+<div class="pair">
+<label>Product name<input id="name" maxlength="150" placeholder="Your product"></label>
+<label>Public website<input id="site" maxlength="255" placeholder="example.com"></label>
+</div>
+<label>What do you offer and who uses it?<textarea id="description" rows="2" maxlength="1200" placeholder="A shared inbox for small support teams"></textarea></label>
+<small>Gemini uses these public details to find competitors. Leave them blank to analyze the files alone.</small>
+</details>
+<div class="files">
+<div>
+<label for="customers">Customer history <span>CSV</span></label>
+<input id="customers" type="file" accept=".csv,text/csv">
+<p id="saved-history" class="note"></p>
+<p>One row per date with <code>date</code> and <code>active_customers</code>.</p>
+<a href="/assets/customers.csv" download>Download customer template ↓</a>
+</div>
+<div>
+<label for="review-file">Customer reviews <span>Optional</span></label>
+<input id="review-file" type="file" accept=".csv,text/csv">
+<p id="saved-reviews" class="note"></p>
+<p>Use <code>body</code> for the review. Add <code>date</code>, <code>stars</code> and <code>review_id</code> if available.</p>
+<a href="/assets/reviews.csv" download>Download review template ↓</a>
+</div>
+</div>
+<details class="formats"><summary>Other supported formats</summary>
+<p>Use dates like 2026-04-30 or months like 2026-04. You can also upload complete account snapshots with date and customer_id. Include status or mrr to distinguish inactive accounts. Without either column every listed ID counts as active.</p>
+<p>Upload both files together with dates and matching customer_id columns to compare reviews from accounts that left and stayed. IDs are discarded after matching. Missing accounts count as departures, so use complete snapshots.</p>
+<p>For daily totals by tier, use day, tier and active. Include every tier on every date. Review text can also use review, comment or text. Ratings range from 1 to 5.</p>
+</details>
+<p id="preview" role="status" hidden></p>
+<div class="actions"><button id="submit" class="primary">Analyze files</button><button type="button" id="sample">Try sample CSVs</button><button type="button" id="flow-demo">Try product data demo</button></div>
+<small id="privacy">Your counts and reviews stay in this local workspace. Sample files won’t replace your data.</small>
+</form>
+<p id="status" role="status">Checking saved files…</p>
+<div id="history" hidden>
+<div class="meta"><button id="connected" hidden>Use connected data</button><button id="saved" hidden>Return to saved data</button></div>
+<div class="meta"><span id="source"></span><label id="period-label">Compare <select id="period"></select></label></div>
+<p id="trend" class="note"></p><button id="largest" hidden>Investigate the largest drop →</button>
+</div>
+<article id="story" hidden>
+<section>
+<h2>What customers are saying</h2>
+<div class="meta"><span id="origin"></span><button id="upload-reviews">Add review CSV</button><button id="paste-button">Paste reviews</button><button id="simulate">Simulate reviews</button><button id="restore" hidden>Use saved feedback</button></div>
+<form id="paste" hidden>
+<label for="comments">One review per line</label>
+<textarea id="comments" rows="4" maxlength="30000" required></textarea>
+<button class="primary">Check reviews</button> <button type="button" id="cancel-paste">Cancel</button>
+</form>
+<p id="summary"></p>
+<p id="linked" class="note" hidden></p>
+<div id="usage" hidden></div>
+<blockquote id="quote"></blockquote>
+<details id="details"><summary>Read the reviews</summary><ol id="reviews"></ol></details>
+</section>
+<section>
+<h2>What competitors offer</h2>
+<p id="basis" class="note"></p>
+<div id="competitors"></div>
+<button id="lookup" hidden>Look up missing prices with Google Search</button>
+<p id="lookup-note" class="note"></p>
+</section>
+<section id="advice">
+<h2>What to try next</h2>
+<p id="movement"></p>
+<p id="lead"></p><p id="recommendation"></p>
+<details id="reasoning">
+<summary>How did we reach this conclusion?</summary>
+<ul id="evidence"></ul>
+</details>
+<button type="button" id="tailor" hidden>Tailor this test with Gemini</button>
+<p class="note" id="tailor-note" role="status"></p>
+</section>
+</article>
+</main>
+</body></html>

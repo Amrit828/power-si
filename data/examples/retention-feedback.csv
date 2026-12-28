@@ -1,0 +1,6 @@
+date,customer_id,review_id,stars,body
+2026-03-04,demo-2,example-1,2,This plan is too expensive for a small team.
+2026-03-15,demo-3,example-2,1,The price is too high.
+2026-03-15,demo-3,example-2,1,The price is too high.
+2026-03-18,demo-7,example-3,4,The new shortcuts save us time.
+2026-03-23,demo-8,example-4,5,Setup was quick and easy.

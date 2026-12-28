@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Product reviews</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f5ee;color:#19362d;font:16px/1.5 system-ui,sans-serif}
+main{width:min(94%,940px);margin:40px auto}
+header{padding:clamp(24px,5vw,52px);background:#153d34;color:white;border-radius:22px}
+h1{font:normal clamp(36px,6vw,68px) Georgia;margin:16px 0 4px;overflow-wrap:anywhere}
+header strong,.stars{color:#ecba54}
+header p{font-size:19px;margin:6px 0 20px;overflow-wrap:anywhere}
+section{display:grid;grid-template-columns:1.3fr 1fr;gap:30px;margin-top:26px}
+article,form{border:1px solid #deded4;background:white;border-radius:14px;padding:20px;margin-bottom:12px}
+article p{margin:8px 0 0;overflow-wrap:anywhere}
+small{float:right;color:#58665e}
+form{align-self:start;position:sticky;top:16px}
+h2{font:normal 28px Georgia;margin:0 0 18px}
+select,textarea,button{display:block;width:100%;font:inherit;border-radius:8px;padding:10px;margin:6px 0 14px;border:1px solid #bccac0}
+button{background:#153d34;color:white;cursor:pointer;margin:0}
+button:disabled{opacity:.6}
+#status{font-size:14px}
+@media(max-width:700px){main{margin:15px auto}section{display:flex;flex-direction:column}form{order:-1;position:static;width:100%}}
+</style>
+<main>
+  <header><strong>Demo storefront · Simulated December 2026</strong><h1 id="company"></h1>
+  <p id="product"></p><span id="price"></span></header>
+  <section>
+    <div><h2 id="title">Reviews</h2><div id="list"></div></div>
+    <form>
+      <h2>Review this product</h2>
+      <label>Rating<select name="stars"><option value="5">5 · Excellent</option><option value="4">4 · Good</option><option value="3">3 · Average</option><option value="2">2 · Poor</option><option value="1">1 · Very poor</option></select></label>
+      <label>Your experience<textarea name="body" rows="4" minlength="2" maxlength="220" required></textarea></label>
+      <button>Post December review</button>
+      <p id="status" role="status">Reviews feed the local Power SI demo.</p>
+    </form>
+  </section>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const form = document.querySelector("form");
+const company = new URLSearchParams(location.search).get("company") || "demo";
+async function load(review) {
+  form.querySelector("button").disabled = true;
+  try {
+    const response = await fetch("./reviews/" + encodeURIComponent(company), review && {
+      method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(review)
+    });
+    if (!response.ok) throw Error("Check the product link and review text.");
+    const data = await response.json();
+    el("company").textContent = data.product.company;
+    el("product").textContent = data.product.product;
+    el("price").textContent = "$" + data.product.monthly_cents / 100 + " per month";
+    el("title").textContent = data.reviews.length + " customer reviews";
+    el("list").replaceChildren();
+    for (const row of data.reviews.reverse()) {
+      const article = document.createElement("article");
+      const date = document.createElement("small");
+      date.textContent = row.month;
+      const stars = document.createElement("span");
+      stars.className = "stars";
+      stars.textContent = "★".repeat(row.stars) + "☆".repeat(5 - row.stars);
+      const text = document.createElement("p");
+      text.textContent = row.body;
+      article.append(date, stars, text);
+      el("list").append(article);
+    }
+    if (review) {
+      form.reset();
+      el("status").textContent = "Posted. Run the diagnosis again to include this review.";
+    }
+  } catch (error) {
+    el("status").textContent = error.message;
+  } finally {
+    form.querySelector("button").disabled = false;
+  }
+}
+form.onsubmit = event => {
+  event.preventDefault();
+  load({stars:Number(form.elements.stars.value),body:form.elements.body.value});
+};
+load();
+</script>
+</html>
