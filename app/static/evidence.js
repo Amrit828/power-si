@@ -440,8 +440,8 @@ function appendFormattedItem(li, text) {
 function renderAnswerBody(container, result) {
   container.replaceChildren();
   const sections = result.sections || [];
-  // Prefer structured sections when the answer matches the fallback bullet format.
-  if (sections.length && (!result.answer || result.answer.includes("\n- ") || result.answer.startsWith("- "))) {
+  // Only render template sections when Gemini synthesis did not produce a custom grounded answer.
+  if (sections.length && !result.synthesized && !result.answer) {
     for (const sec of sections) {
       if (!sec.items || !sec.items.length) continue;
       addText(container, "h4", sec.title);

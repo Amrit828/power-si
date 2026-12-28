@@ -124,15 +124,15 @@ class GeminiInterpreter:
         )
         return self.structured(instruction, question, Interpretation)
 
-    def structured(self, instruction, question, schema):
-        text = self.generate(instruction, question, schema)
+    def structured(self, instruction, question, schema, *, temperature: float | None = None):
+        text = self.generate(instruction, question, schema, temperature=temperature)
         try:
             return schema.model_validate_json(text)
         except ValueError as exc:
             self.attempts[-1]["status"] = "invalid response"
             raise GeminiError(502, "Invalid structured model response.", self.attempts) from exc
 
-    def generate(self, instruction: str, question: str, schema) -> str:
+    def generate(self, instruction: str, question: str, schema, *, temperature: float | None = None) -> str:
         """Rotate across configured Gemini API keys and models on rate-limits/failures."""
         for _provider, model, key in self.routes:
             self.model = model
@@ -140,7 +140,7 @@ class GeminiInterpreter:
             entry = {"tool": "gemini", "detail": f"{model} ({label})", "status": "completed"}
             self.attempts.append(entry)
             try:
-                return self._gemini(key, instruction, question, schema)
+                return self._gemini(key, instruction, question, schema, temperature=temperature)
             except httpx.HTTPStatusError as exc:
                 entry["status"] = f"HTTP {exc.response.status_code}"
                 if exc.response.status_code not in (429, 500, 502, 503, 504):
@@ -160,14 +160,17 @@ class GeminiInterpreter:
         ) else "All configured Gemini routes are unavailable. Try again later."
         raise GeminiError(503, message, self.attempts)
 
-    def _gemini(self, key, instruction, question, schema):
+    def _gemini(self, key, instruction, question, schema, *, temperature: float | None = None):
+        config = {
+            "responseMimeType": "application/json",
+            "responseJsonSchema": schema.model_json_schema(),
+        }
+        if temperature is not None:
+            config["temperature"] = temperature
         payload = {
             "systemInstruction": {"parts": [{"text": instruction}]},
             "contents": [{"role": "user", "parts": [{"text": question}]}],
-            "generationConfig": {
-                "responseMimeType": "application/json",
-                "responseJsonSchema": schema.model_json_schema(),
-            },
+            "generationConfig": config,
         }
         response = self.client.post(f"{API_ROOT}/{self.model}:generateContent",
                                     headers={"x-goog-api-key": key}, json=payload)

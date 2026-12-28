@@ -43,7 +43,7 @@ def test_workspace_answers_and_fallback(tmp_path, monkeypatch):
         def __init__(self):
             self.attempts = []
 
-        def structured(self, instruction, question, schema):
+        def structured(self, instruction, question, schema, **_kwargs):
             if schema is assistant_analysis.ToolPlan:
                 key = json.loads(question)["question"] if question.startswith("{") else question
                 return schema(**plans[key])
@@ -168,7 +168,7 @@ def test_discovered_competitor_without_price_is_explained(tmp_path, monkeypatch)
         model = "test"
         attempts = []
 
-        def structured(self, instruction, question, schema):
+        def structured(self, instruction, question, schema, **_kwargs):
             if schema is assistant_analysis.ToolPlan:
                 return schema(calls=[{"name": "competitor_benchmark"}])
             return schema(answer="Example is tracked, but no public pricing could be fetched automatically.")
@@ -193,7 +193,7 @@ def test_reported_prices_and_pricing_scenarios(tmp_path, monkeypatch):
         model = "test"
         attempts = []
 
-        def structured(self, instruction, question, schema):
+        def structured(self, instruction, question, schema, **_kwargs):
             if schema is assistant_analysis.Answer:
                 return schema(answer=" ".join(json.loads(question)["verified_facts"]))
             return schema(calls=[
@@ -243,7 +243,7 @@ def test_competitor_discount_advice_never_invents_blanket_cut(tmp_path, monkeypa
         model = "test"
         attempts = []
 
-        def structured(self, instruction, question, schema):
+        def structured(self, instruction, question, schema, **_kwargs):
             if schema is assistant_analysis.ToolPlan:
                 # Even if an LLM erroneously emits cohort_adjustment(discount_percent=10), guard converts it.
                 return schema(calls=[{"name": "cohort_adjustment", "discount_percent": 10}])
