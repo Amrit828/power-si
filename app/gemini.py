@@ -3,6 +3,7 @@ from collections.abc import Iterator
 from typing import Literal, Self
 
 import httpx
+from fastapi import Request
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from app.scenarios import Count, Percent
@@ -59,9 +60,10 @@ class Interpretation(BaseModel):
 
 
 class GeminiError(Exception):
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, attempts=None):
         super().__init__(message)
         self.status_code = status_code
+        self.attempts = attempts or []
 
 
 class GeminiInterpreter:
@@ -70,6 +72,7 @@ class GeminiInterpreter:
         self.client = client
         self.routes = ([("gemini", model, api_key)] if api_key else []) + list(backups)
         self.model = model
+        self.attempts = []
 
     def interpret(self, question: str, reference: str, price_cents: int,
                   monthly_price: int = 5000) -> Interpretation:
@@ -85,26 +88,37 @@ class GeminiInterpreter:
         try:
             return schema.model_validate_json(text)
         except ValueError as exc:
-            raise GeminiError(502, "Invalid structured model response.") from exc
+            self.attempts[-1]["status"] = "invalid response"
+            raise GeminiError(502, "Invalid structured model response.", self.attempts) from exc
 
     def generate(self, instruction: str, question: str, schema) -> str:
         """Try each route once."""
         for provider, model, key in self.routes:
             self.model = model
+            entry = {"tool": provider, "detail": model, "status": "completed"}
+            self.attempts.append(entry)
             try:
                 if provider == "openai":
                     return self._openai(key, instruction, question, schema)
                 return self._gemini(key, instruction, question, schema)
             except httpx.HTTPStatusError as exc:
+                entry["status"] = f"HTTP {exc.response.status_code}"
                 if exc.response.status_code not in (429, 500, 502, 503, 504):
-                    raise GeminiError(502, f"{provider} rejected the request. Check model access.") from exc
+                    if exc.response.status_code in (401, 403, 404) and (provider, model, key) != self.routes[-1]:
+                        continue
+                    raise GeminiError(502, f"{provider} rejected the request. Check API settings.", self.attempts) from exc
             except httpx.RequestError:
+                entry["status"] = "connection failed"
                 continue
             except (IndexError, KeyError, TypeError, ValueError, AttributeError) as exc:
-                raise GeminiError(502, "The model returned an incomplete response.") from exc
+                entry["status"] = "invalid response"
+                raise GeminiError(502, "The model returned an incomplete response.", self.attempts) from exc
         if not self.routes:
             raise GeminiError(503, "Set GEMINI_API_KEY or OPENAI_API_KEY on the server.")
-        raise GeminiError(503, "All configured models are busy or unavailable. Try again later.")
+        message = "API limit reached. Check available quota or configure an alternate provider." if any(
+            item["status"] == "HTTP 429" for item in self.attempts
+        ) else "All configured models are unavailable. Try again later."
+        raise GeminiError(503, message, self.attempts)
 
     def _gemini(self, key, instruction, question, schema):
         payload = {
@@ -136,11 +150,15 @@ class GeminiInterpreter:
         return "".join(p["text"] for p in parts)
 
 
-def get_interpreter() -> Iterator[GeminiInterpreter]:
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+def get_interpreter(request: Request) -> Iterator[GeminiInterpreter]:
+    from app.accounts import SESSION
+    from app.provider_keys import overrides
+
+    keys = overrides(request.cookies.get(SESSION, ""))
+    api_key = keys.get("gemini") or os.environ.get("GEMINI_API_KEY", "").strip()
     model = os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
     backup = os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3.1-flash-lite").strip()
-    openai = os.getenv("OPENAI_API_KEY", "").strip()
+    openai = keys.get("openai") or os.getenv("OPENAI_API_KEY", "").strip()
     routes = []
     if api_key and backup and backup != model:
         routes.append(("gemini", backup, api_key))

@@ -35,7 +35,9 @@ async function request(path, body) {
   const data = await response.json();
   if (!response.ok) {
     const detail = typeof data.detail === "string" ? data.detail : data.detail?.[0]?.msg;
-    throw new Error(detail || "Check your inputs and try again.");
+    const error = new Error(detail || "Check your inputs and try again.");
+    error.trace = data.trace || [];
+    throw error;
   }
   return data;
 }
@@ -117,6 +119,7 @@ async function loadBenchmarks() {
         try {
           const data = {...current.assumptions, rival_price_cents: entry.cents};
           const result = await request("/api/simulate", data);
+          await window.chooseData?.(false);
           switchMode(false);
           showBenchmark(entry);
           question.value = "";
@@ -198,6 +201,7 @@ function render(simulation, caption = "") {
   byId("converted").textContent =
     `${assumptions.annual_signups} annual, ${assumptions.annual_offer_monthly_retained} monthly`;
   byId("summary").textContent = summarize(simulation.scenarios);
+  window.showScenarioExplanation?.(simulation);
   message("applied", caption);
   message("message");
 }
@@ -239,15 +243,19 @@ askForm.addEventListener("submit", async event => {
       byId("extra").value = answer.diagnosis.additional_cancellations;
       switchMode(true, prompt);
       showDiagnosis(answer.diagnosis);
+      window.showTools?.("diagnosis-trace", answer.trace);
       return;
     }
     if (!answer.simulation) {
+      window.showTools?.("scenario-trace", answer.trace);
       throw new Error(answer.validation_error || answer.interpretation.clarification);
     }
     switchMode(false, prompt);
     render(answer.simulation, prompt + " · " + answer.model);
+    window.showTools?.("scenario-trace", answer.trace);
     showResults();
   } catch (error) {
+    if (error.trace) window.showTools?.("scenario-trace", error.trace);
     message("message", error.message + " Showing the last comparison.");
   } finally {
     label.textContent = diagnosing ? "Diagnose" : "Run scenario";
@@ -316,6 +324,7 @@ async function loadDemo() {
     demoContext = demo.context;
     profile = demo.profile;
     initAccount();
+    window.initEvidence?.();
     showBenchmark(null);
     for (const month of demoContext.history) {
       const row = byId("monthly").insertRow();

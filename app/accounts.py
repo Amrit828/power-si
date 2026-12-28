@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 
 from app.gemini import GeminiError, GeminiInterpreter, get_interpreter
+from app.provider_keys import overrides
 from app.radar import DATA, market
 
 DB = DATA / "workspaces.sqlite3"
@@ -49,6 +50,8 @@ def database():
                     digest BLOB PRIMARY KEY, company TEXT, expires INTEGER);
                 CREATE TABLE IF NOT EXISTS tracked(
                     company TEXT, domain TEXT, details TEXT, PRIMARY KEY(company, domain));
+                CREATE TABLE IF NOT EXISTS evidence(
+                    company TEXT, kind TEXT, payload TEXT, PRIMARY KEY(company, kind));
             """)
             yield db
     finally:
@@ -66,6 +69,7 @@ def digest(token):
 
 def session(db, company, request, response):
     token = secrets.token_urlsafe(32)
+    overrides(request.cookies.get(SESSION, ""), {"gemini": "", "openai": ""})
     db.execute("DELETE FROM sessions WHERE expires <= ? OR digest = ?",
                (time.time(), digest(request.cookies.get(SESSION, ""))))
     db.execute("INSERT INTO sessions VALUES (?, ?, ?)", (digest(token), company, time.time() + TTL))
@@ -224,6 +228,7 @@ def login(data: Credentials, request: Request, response: Response):
 
 @router.post("/logout")
 def logout(request: Request, response: Response):
+    overrides(request.cookies.get(SESSION, ""), {"gemini": "", "openai": ""})
     with database() as db:
         db.execute("DELETE FROM sessions WHERE digest=?", (digest(request.cookies.get(SESSION, "")),))
     response.delete_cookie(SESSION, path="/api")

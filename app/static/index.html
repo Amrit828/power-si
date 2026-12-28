@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/font.css">
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/dashboard.js" defer></script>
+  <script src="/static/evidence.js" defer></script>
 </head>
 <body>
   <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -41,6 +42,7 @@
         <button id="help-button"><svg><use href="#help"/></svg>How it works</button>
         <button id="account">Sign in</button>
         <button id="register" class="ts-button">Register</button>
+        <button id="api-settings" hidden>API settings</button>
       </div>
     </div>
   </header>
@@ -49,6 +51,35 @@
       <h1 class="ts-title">Revenue workspace</h1>
       <button id="reset-button" disabled><svg><use href="#reset"/></svg>Reset demo</button>
     </div>
+    <div id="data-mode" class="modes" aria-label="Data mode">
+      <button id="tab-data" aria-pressed="false">My data</button>
+      <button id="tab-demo" aria-pressed="true">Demo</button>
+    </div>
+    <section id="real-workspace" hidden aria-labelledby="data-title">
+      <div class="row"><h2 id="data-title">Data sources</h2><button id="source-form-button" class="ts-button">Import data</button></div>
+      <div id="data-sources" class="source-grid"></div>
+      <form id="analyze-form" class="panel">
+        <h2><label for="data-question">Ask about your data</label></h2>
+        <select id="analysis-mode" aria-label="Analysis mode">
+          <option value="historical">What happened?</option>
+          <option value="scenario">What if?</option>
+        </select>
+        <input id="data-question" type="text" maxlength="2000" required value="What changed in MRR and reviews?">
+        <button type="submit" class="ts-button">Analyze</button>
+        <small>Compare the latest two uploaded months or apply an explicit percentage change to MRR.</small>
+      </form>
+      <p id="data-error" role="alert" hidden></p>
+      <section id="data-result" class="panel answer-panel" hidden aria-labelledby="answer-title">
+        <h2 id="answer-title">What the data shows</h2>
+        <p id="data-answer"></p>
+        <div id="review-detail"></div>
+        <label id="chart-control">Chart <select id="data-chart-choice"></select></label>
+        <div id="data-chart"></div>
+        <p id="chart-basis"></p>
+        <details><summary>Sources and tools used</summary><ul id="used-sources"></ul><ol id="data-trace"></ol></details>
+      </section>
+    </section>
+    <p id="provider-limit" role="status" hidden></p>
     <div id="loading" role="status">Loading the pricing comparison…</div>
     <button id="retry" hidden>Try again</button>
     <div id="workspace" hidden>
@@ -102,6 +133,7 @@
         <h3>Negative reviews</h3><div id="sentiment"></div>
         <p id="topic"></p><h3>Suggested next step</h3><p id="advice"></p>
         <p id="method"></p>
+        <details><summary>Sources and tools used</summary><ol id="diagnosis-trace"></ol></details>
         <a class="shop" href="http://127.0.0.1:8011/" target="_blank" rel="noopener">Read or post reviews ↗</a>
       </section>
       <section id="results" aria-labelledby="results-title">
@@ -109,6 +141,9 @@
           <h2 id="results-title">Next month’s outlook</h2>
           <button id="edit"><svg><use href="#sliders"/></svg>Edit assumptions</button>
         </div>
+        <p id="simple-answer" class="answer-panel panel"></p>
+        <div class="row"><button id="suggest-chart">Choose a chart with AI</button><p id="plot-status" role="status"></p></div>
+        <div id="demo-chart" class="panel answer-panel" hidden></div>
         <p id="applied" hidden></p>
         <div class="panel comparison">
           <table>
@@ -132,9 +167,36 @@
           </table>
           <div class="finding" role="status"><svg><use href="#spark"/></svg><span id="summary"></span></div>
         </div>
+        <details><summary>Sources and tools used</summary><ol id="scenario-trace"></ol></details>
       </section>
     </div>
   </main>
+  <dialog id="source-dialog" aria-labelledby="source-title">
+    <div class="row"><h2 id="source-title">Import data</h2><button aria-label="Close" data-close>Close</button></div>
+    <form id="upload-source">
+      <label>Dataset <select name="kind"><option value="revenue">Monthly revenue</option><option value="reviews">Customer reviews</option></select></label>
+      <p id="source-format">CSV columns: month (YYYY-MM), mrr_usd.</p>
+      <label>CSV file <input type="file" name="file" accept=".csv,text/csv"></label>
+      <label id="review-feed" hidden>Public review URL
+        <input type="url" name="link" placeholder="https://example.com/reviews">
+        <small>Use a CSV feed or a page with structured reviews. If the site blocks browser access, upload a CSV and keep the URL as its source.</small>
+      </label>
+      <p>Importing again replaces this dataset for your workspace.</p>
+      <button class="ts-button">Import</button>
+      <p id="upload-error" role="status"></p>
+    </form>
+  </dialog>
+  <dialog id="keys-dialog" aria-labelledby="keys-title">
+    <div class="row"><h2 id="keys-title">API settings</h2><button aria-label="Close" data-close>Close</button></div>
+    <form id="keys-form" autocomplete="off">
+      <p>Keys apply to this sign-in for up to eight hours. They clear on sign-out or server restart.</p>
+      <label>Gemini <small id="gemini-status"></small><input type="password" name="gemini" maxlength="500" autocomplete="off"></label>
+      <label>OpenAI <small id="openai-status"></small><input type="password" name="openai" maxlength="500" autocomplete="off"></label>
+      <button type="submit" class="ts-button">Save keys</button>
+      <button type="button" id="clear-keys">Clear session keys</button>
+      <p id="keys-result" role="status"></p>
+    </form>
+  </dialog>
   <dialog id="auth" aria-labelledby="auth-title">
     <div class="row"><h2 id="auth-title">Register your company</h2><button aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
     <form id="auth-form">

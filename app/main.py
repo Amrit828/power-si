@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -8,11 +8,11 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
-from typing import Literal
 
 from app.demo import ACCOUNTS, DEMO_INPUT, demo_context
 from app.accounts import active, router, tracked
 from app.diagnosis import investigate
+from app.evidence import router as evidence_router, tool
 from app.gemini import GeminiError, GeminiInterpreter, Interpretation, get_interpreter
 from app.scenarios import SimulationInput, SimulationResult, simulate
 
@@ -20,10 +20,13 @@ app = FastAPI(title="SaaS What-If API", version="0.1.0")
 STATIC_DIR = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(router)
+app.include_router(evidence_router)
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(request, exc):
+    if request.url.path == "/api/provider-keys":
+        return JSONResponse({"detail": "Check the format of the provider keys."}, status_code=422)
     if request.url.path in ("/api/register", "/api/login"):
         return JSONResponse({"detail": "Check your email, password length and company details."}, status_code=422)
     return await request_validation_exception_handler(request, exc)
@@ -60,11 +63,13 @@ class AskResult(BaseModel):
     interpretation: Interpretation
     validation_error: str | None = None
     simulation: SimulationResult | None = None
+    trace: list[dict] = Field(default_factory=list)
 
 
 @app.exception_handler(GeminiError)
 async def gemini_error_handler(_request: Request, error: GeminiError) -> JSONResponse:
-    return JSONResponse(status_code=error.status_code, content={"detail": str(error)})
+    return JSONResponse(status_code=error.status_code,
+                        content={"detail": str(error), "trace": error.attempts})
 
 
 @app.get("/health")
@@ -122,7 +127,12 @@ def ask(
         r"\b(what happened|why did|why is|what caused|diagnose|how did|explain the drop)\b",
         request.question, re.I,
     ):
-        return {"diagnosis": investigate(profile, request.question, interpreter, request.extra_cancellations)}
+        diagnosis = investigate(profile, request.question, interpreter, request.extra_cancellations)
+        return {"diagnosis": diagnosis, "trace": [
+            tool("Synthetic subscription ledger", "Counted cancellations and lost MRR."),
+            tool("Review sentiment", "Compared sample and submitted demo reviews by month."),
+            *interpreter.attempts,
+        ]}
     assumptions = defaults(profile).model_dump()
     reference = "fictional rival"
     if request.benchmark is not None:
@@ -134,7 +144,7 @@ def ask(
     interpretation = interpreter.interpret(request.question, reference, assumptions["rival_price_cents"],
                                            assumptions["monthly_price_cents"])
     if interpretation.status == "needs_clarification":
-        return AskResult(model=interpreter.model, interpretation=interpretation)
+        return AskResult(model=interpreter.model, interpretation=interpretation, trace=interpreter.attempts)
 
     try:
         data = SimulationInput.model_validate(
@@ -146,10 +156,18 @@ def ask(
             model=interpreter.model,
             interpretation=interpretation,
             validation_error=detail.removeprefix("Value error, "),
+            trace=interpreter.attempts,
         )
 
     return AskResult(
         model=interpreter.model,
         interpretation=interpretation,
         simulation=simulate(data),
+        trace=[
+            tool("Demo assumptions", "Used synthetic Power SI subscriptions and retention assumptions."),
+            *([tool("Competitor price observation", f"{entry['url']} · {entry['observed_at']}")]
+              if request.benchmark else []),
+            *interpreter.attempts,
+            tool("Decimal scenario calculator", "Computed retained customers, MRR and cash."),
+        ],
     )

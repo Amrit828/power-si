@@ -21,6 +21,35 @@ uv run --locked uvicorn app.storefront:app --port 8011
 
 On HTTP 429, temporary server failures or connection errors, the backend tries the fallback Gemini model and then OpenAI if configured. Restart the dashboard after editing `.env`. Diagnosis and discovery have local rule-based fallbacks. Manual scenario editing also works without a key. Review text stays local. The model receives aggregate counts, while discovery sends product and audience descriptions and shortlisted directory entries.
 
+## Analyze imported company data
+
+Sign in and open **My data → Import data**. Upload monthly USD MRR and customer reviews as CSVs. The revenue file needs at least two different months.
+
+```csv
+month,mrr_usd
+2026-11,5000.00
+2026-12,4500.00
+```
+
+```csv
+date,stars,body
+2026-12-04,2,"Exports are slow."
+```
+
+The review importer can also open a public HTTPS CSV feed or a page with dated JSON-LD reviews and ratings out of five, when the website permits browser access. A CSV export works with a URL attached as provenance. Imports replace the selected dataset. Power SI stores uploaded MRR and classified review records in the signed-in workspace.
+
+**What happened?** compares the latest two uploaded months and summarizes review sentiment, including whether the review dates overlap the revenue periods. Try **What if MRR falls 10%?** to apply an explicit change to the latest MRR. Pricing and cash scenarios based on synthetic subscription assumptions remain available in **Demo**.
+
+**Sources and tools used** lists executed backend steps and provider attempts. HTTP 429 appears in the trace and in the API-limit notice. Signed-in users can set keys in **API settings** without restarting the dashboard. The server holds overrides in memory for up to eight hours or until sign-out, key removal or restart.
+
+| Analysis area | Tools in use | Extension point |
+| --- | --- | --- |
+| Data intake | CSV validation, browser review feed reader, workspace SQLite | Stripe billing and product analytics adapters |
+| Revenue analysis | Python Decimal and last-two-observation comparisons | Cohort breakdowns and rolling anomaly detection |
+| Customer reviews | Rating and keyword classification by month | Validate semantic tags on labeled reviews |
+| Competitor prices | Official pricing captures and SQLite observations | Scheduled collection and price-diff evidence |
+| Questions and charts | Structured model responses, approved chart IDs, Canvas and HTML | Additional chart IDs as new fields become available |
+
 ## Data sources
 
 Power SI's fictional 2026 ledger has 105 subscriptions over 12 months. Each account pays $50 monthly until its cancellation month. Twenty of the remaining agencies make up the at-risk group by assumption. Open **Subscription history** to reconcile totals or use `GET /api/subscriptions` for individual records. The initial $50 to $40 rival change is a fictional exercise.
