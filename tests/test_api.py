@@ -135,6 +135,7 @@ def test_invalid_and_rate_limited_gemini_responses_are_sanitized(client):
 
 def test_missing_key_only_disables_ask(client, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert client.get("/api/demo").status_code == 200
     response = client.post("/api/ask", json={"question": "Run the demo"})
     assert response.status_code == 503

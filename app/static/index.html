@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Pricing simulator · IntelliM</title>
+  <title>Pricing simulator · Power SI</title>
   <link rel="stylesheet" href="/static/font.css">
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/dashboard.js" defer></script>
@@ -23,18 +23,30 @@
     <symbol id="match" viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4"/></symbol>
     <symbol id="annual" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-7 9 2 2 4-5"/></symbol>
   </svg>
+  <aside>
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Power SI</div>
+    <button id="history-button">Subscription history <span aria-hidden="true">↗</span></button>
+    <a class="shop" target="_blank" rel="noopener" href="http://127.0.0.1:8011/">Product reviews ↗</a>
+    <h2>Competitor radar</h2>
+    <p>Choose a monthly USD benchmark to test in the simulator.</p>
+    <div id="benchmarks"></div>
+    <button id="scan" hidden>Scan for competitors</button>
+    <p id="radar-status" role="status"></p>
+  </aside>
   <header>
     <div class="wrap top">
-      <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>IntelliM</div>
+      <div><span id="company-name">Power SI</span> <span class="period">/ December 2026</span></div>
       <div class="right">
-        <span class="demo">Demo data</span>
+        <span class="demo">Synthetic subscriptions</span>
         <button id="help-button"><svg><use href="#help"/></svg>How it works</button>
+        <button id="account">Sign in</button>
+        <button id="register" class="ts-button">Register</button>
       </div>
     </div>
   </header>
   <main class="wrap">
     <div class="row title">
-      <h1 class="ts-title">Pricing simulator</h1>
+      <h1 class="ts-title">Revenue workspace</h1>
       <button id="reset-button" disabled><svg><use href="#reset"/></svg>Reset demo</button>
     </div>
     <div id="loading" role="status">Loading the pricing comparison…</div>
@@ -54,7 +66,7 @@
         </article>
         <article class="panel" id="rival">
           <div>
-            <h2>Rival’s monthly price</h2>
+            <h2>Fictional price cut</h2>
             <div class="numbers"><strong></strong><span class="drop"><svg><use href="#down"/></svg><span></span></span></div>
             <p class="previous"></p>
             <p class="event-note"><svg><use href="#time"/></svg><span></span></p>
@@ -62,10 +74,16 @@
           <div class="chart" aria-hidden="true">
             <div class="bars"><i></i><i></i></div><div class="axis"><span>Before</span><span>Now</span></div>
           </div>
+          <a id="source" target="_blank" rel="noopener" hidden>Pricing page ↗</a>
         </article>
       </section>
       <section class="prompt" aria-labelledby="ask-title">
+        <div class="modes"><button id="what-if" aria-pressed="true">What if?</button><button id="why" aria-pressed="false">What happened?</button></div>
         <h2 id="ask-title"><label for="question">Ask a what-if question</label></h2>
+        <label id="shock" hidden>Simulate additional cancellations
+          <input type="range" min="0" max="20" value="0" id="extra"><output id="impact"></output>
+        </label>
+        <p class="basis">Model offers for 20 at-risk agencies. Each question starts with the demo retention assumptions.</p>
         <form id="ask">
           <svg class="spark"><use href="#spark"/></svg>
           <input id="question" required maxlength="2000" autocomplete="off" placeholder="What if 7 customers switch to annual billing at 20% off?">
@@ -78,6 +96,13 @@
           <button data-question="What if we give a 10% annual discount?">10% annual discount</button>
         </div>
         <p id="message" role="alert" hidden></p>
+      </section>
+      <section id="diagnosis" class="panel" hidden aria-live="polite">
+        <h2 id="loss"></h2><p id="explain-loss"></p>
+        <h3>Negative reviews</h3><div id="sentiment"></div>
+        <p id="topic"></p><h3>Suggested next step</h3><p id="advice"></p>
+        <p id="method"></p>
+        <a class="shop" href="http://127.0.0.1:8011/" target="_blank" rel="noopener">Read or post reviews ↗</a>
       </section>
       <section id="results" aria-labelledby="results-title">
         <div class="row">
@@ -110,12 +135,38 @@
       </section>
     </div>
   </main>
+  <dialog id="auth" aria-labelledby="auth-title">
+    <div class="row"><h2 id="auth-title">Register your company</h2><button aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
+    <form id="auth-form">
+      <label>Email<input type="email" name="email" autocomplete="email" required></label>
+      <label>Password · 10 characters minimum<input type="password" name="password" minlength="10" maxlength="200" required></label>
+      <fieldset id="profile">
+        <label>Company name<input name="company" value="Power SI" required minlength="2" maxlength="80"></label>
+        <label>What does your product do?<textarea name="product" required minlength="2" maxlength="220">Subscription analytics, competitive pricing and revenue forecasting</textarea></label>
+        <label>Who pays for it?<input name="audience" value="SaaS founders and agencies" required minlength="2" maxlength="220"></label>
+        <label>Monthly price in USD<input name="price" type="number" min="0.01" max="1000000" step="0.01" value="50" required></label>
+        <p>Start with Power SI or enter your company. We’ll match competitors to the product and audience, then simulate a year of subscriptions at your price.</p>
+      </fieldset>
+      <button class="ts-button" type="submit">Create workspace</button>
+      <p id="auth-message" role="status"></p>
+    </form>
+  </dialog>
+  <dialog id="history" aria-labelledby="history-title">
+    <div class="row"><h2 id="history-title">Power SI · 2026</h2><button aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
+    <p>Each row shows the month-end balance.</p>
+    <div class="ledger"><table>
+      <thead><tr><th>Month</th><th>New</th><th>Lost</th><th>Active</th><th>MRR</th></tr></thead>
+      <tbody id="monthly"></tbody>
+    </table></div>
+    <a href="/api/subscriptions" target="_blank" rel="noopener">View subscription records ↗</a>
+  </dialog>
   <dialog id="explanation" aria-labelledby="about-title">
     <div class="row"><h2 id="about-title">How it works</h2><button aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
     <h3>What changed?</h3>
     <p id="evidence"></p>
+    <p>The four benchmarks come from public pricing pages. Each plan covers different features. Selecting a benchmark tests its price with Power SI’s assumed retention. A free plan models charging $0 to the retained group.</p>
     <h3>What can I ask?</h3>
-    <p>Change how many customers stay, how many pay annually, or the annual discount. Each question starts from the demo defaults. Gemini reads your question and Python calculates the three options.</p>
+    <p>Choose What if to change retention or annual discounts. Choose What happened to inspect December losses and review trends. Use Product reviews to add feedback, then run the diagnosis again.</p>
     <h3>Why does cash differ from MRR?</h3>
     <p>An annual subscriber pays for 12 months upfront. The full payment goes into next month’s cash. One twelfth counts toward monthly recurring revenue (MRR).</p>
     <p>This demo assumes full collection and no new customers. You can change the retention assumptions to test how sensitive the results are.</p>

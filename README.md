@@ -1,6 +1,39 @@
-# SaaS What-If API
+# Power SI
 
-FastAPI serves a synthetic one-month pricing comparison. Pydantic validates the inputs, Python calculates the results in USD cents, and Gemini translates plain-English requests into a small set of scenario overrides. The sibling `IntelliM_Analytics_Engine` checkout is the reference for the FastAPI layout. This prototype has its own code and dependencies.
+FastAPI serves a synthetic revenue investigation and one-month pricing comparison. Python calculates USD cents and review sentiment. The configured model interprets questions and suggests an investigation.
+
+## Run the two local sites
+
+Use two terminals in this folder. Set the provider keys in the gitignored `.env` using [.env.example](.env.example) as a guide.
+
+```powershell
+uv run --locked --env-file .env uvicorn app.main:app --reload
+```
+
+```powershell
+uv run --locked uvicorn app.storefront:app --port 8011
+```
+
+1. Open the [workspace](http://127.0.0.1:8000). Register with an email and password. The Power SI preset saves the four curated benchmarks. A different company starts with a search of the [YC startup directory](https://github.com/yc-oss/api) using its product and audience. Scans shortlist by keyword and ask the model to rank candidates when available. Directory links are leads for review. Only the four curated parsers supply verified prices.
+2. Use **Scan for competitors** for more candidates. A unique company and domain pair prevents duplicates. Login restores the profile and watchlist. Each account gets the same simulated customer history scaled to its monthly price.
+3. Use **Product reviews** in the sidebar for the signed-in company's storefront. The [root storefront](http://127.0.0.1:8011) belongs to the guest demo. Each product link is public to anyone with the URL. The two services share local SQLite storage in `data/workspaces.sqlite3`.
+4. Choose **What happened?** and run **Diagnose**. Compare November and December, add a December review, then run it again. Drag the slider for up to 20 extra simulated cancellations. The ledger stays fixed. Negative sentiment means the star rating minus three, plus positive word matches and minus negative matches, is below zero. This small English keyword model can miss negation or sarcasm.
+
+On HTTP 429, temporary server failures or connection errors, the backend tries the fallback Gemini model and then OpenAI if configured. Restart the dashboard after editing `.env`. Diagnosis and discovery have local rule-based fallbacks. Manual scenario editing also works without a key. Review text stays local. The model receives aggregate counts, while discovery sends product and audience descriptions and shortlisted directory entries.
+
+## Data sources
+
+Power SI's fictional 2026 ledger has 105 subscriptions over 12 months. Each account pays $50 monthly until its cancellation month. Twenty of the remaining agencies make up the at-risk group by assumption. Open **Subscription history** to reconcile totals or use `GET /api/subscriptions` for individual records. The initial $50 to $40 rival change is a fictional exercise.
+
+Choose a company in the sidebar to use its recorded USD monthly price. Choices include [Monetisation AI Starter](https://monetisation.ai/pricing), [Baremetrics Launch](https://baremetrics.com/pricing), [ChartMogul Free](https://chartmogul.com/pricing/) and [Competitors Team](https://competitors.io/pricing). These plans cover different capabilities. Matching changes the offer price for retained at-risk customers. Their assumed retention is editable. A question uses the selected observation and resets other assumptions to the demo defaults.
+
+The API reads a bundled first observation for each plan plus local SQLite history. Refresh from the project directory with
+
+```powershell
+uv run --locked python -m app.radar
+```
+
+Reload the dashboard after capture. The collector visits only the four URLs in `app/radar.py`. It stores dated price evidence in `data/prices.sqlite3` and reports failures while keeping the last valid observation. `GET /api/competitors` returns the latest and preceding observations. A changed price establishes a difference between captures. Its effective date and impact on cancellations require independent evidence.
 
 ## Start locally
 
