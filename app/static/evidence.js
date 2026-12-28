@@ -427,6 +427,58 @@ const KIND_LABELS = {
   diagnosis: "Multi-source diagnosis",
 };
 
+function appendFormattedItem(li, text) {
+  const colon = text.indexOf(":");
+  if (colon > 0 && colon <= 42) {
+    const label = document.createElement("strong");
+    label.textContent = text.slice(0, colon + 1);
+    li.append(label, text.slice(colon + 1));
+  } else {
+    li.textContent = text;
+  }
+}
+
+function renderAnswerBody(container, result) {
+  container.replaceChildren();
+  const sections = result.sections || [];
+  // Prefer structured sections when the answer matches the fallback bullet format.
+  if (sections.length && (!result.answer || result.answer.includes("\n- ") || result.answer.startsWith("- "))) {
+    for (const sec of sections) {
+      if (!sec.items || !sec.items.length) continue;
+      addText(container, "h4", sec.title);
+      const ul = document.createElement("ul");
+      ul.className = "answer-list";
+      for (const item of sec.items) {
+        const li = document.createElement("li");
+        appendFormattedItem(li, item);
+        ul.append(li);
+      }
+      container.append(ul);
+    }
+    return;
+  }
+  const lines = (result.answer || "No answer was returned.").split(/\r?\n/);
+  let ul = null;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) { ul = null; continue; }
+    if (/^[-*•]\s+/.test(line)) {
+      if (!ul) {
+        ul = document.createElement("ul");
+        ul.className = "answer-list";
+        container.append(ul);
+      }
+      const li = document.createElement("li");
+      appendFormattedItem(li, line.replace(/^[-*•]\s+/, ""));
+      ul.append(li);
+    } else {
+      ul = null;
+      const isHeading = line.length <= 40 && !/[.!?]$/.test(line) && lines.length > 1;
+      addText(container, isHeading ? "h4" : "p", line);
+    }
+  }
+}
+
 function renderReport(result) {
   const pill = byId("question-kind");
   if (pill) {
@@ -434,7 +486,7 @@ function renderReport(result) {
     pill.textContent = label || "";
     pill.hidden = !label;
   }
-  byId("data-answer").textContent = result.answer || "No answer was returned.";
+  renderAnswerBody(byId("data-answer"), result);
   const noteBox = byId("answer-assumptions");
   if (noteBox) {
     noteBox.replaceChildren();

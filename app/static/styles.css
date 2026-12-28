@@ -371,6 +371,11 @@ progress { width: 100%; accent-color: #bb573a; }
 #source-dialog label, #keys-dialog label, #chart-control { display: block; margin: 12px 0; }
 #source-dialog :is(input, select), #keys-dialog input { display: block; margin-top: 4px; }
 #data-answer, #review-detail { margin-top: 8px; }
+.answer-body h4 { margin: 14px 0 6px; font-size: .92rem; color: #1a3a5c; font-weight: 650; }
+.answer-body h4:first-child { margin-top: 4px; }
+.answer-list { margin: 0 0 8px; padding-inline-start: 1.25rem; display: grid; gap: 5px; }
+.answer-list li { line-height: 1.45; }
+.answer-list strong { color: #1b293a; }
 .assumptions-box {
   margin-top: 12px; padding: 10px 14px; border-radius: 8px;
   background: #faf5e8; border: 1px solid #e7d9b5; color: #564724; font-size: .87rem;
