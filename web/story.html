@@ -42,20 +42,22 @@
 <label for="review-file">Customer reviews <span>Optional</span></label>
 <input id="review-file" type="file" accept=".csv,text/csv">
 <p id="saved-reviews" class="note"></p>
-<p>Use <code>body</code> for the review. Add <code>date</code> and <code>stars</code> if available.</p>
+<p>Use <code>body</code> for the review. Add <code>date</code>, <code>stars</code> and <code>review_id</code> if available.</p>
 <a href="/assets/reviews.csv" download>Download review template ↓</a>
 </div>
 </div>
 <details class="formats"><summary>Other supported formats</summary>
 <p>Use dates like 2026-04-30 or months like 2026-04. You can also upload complete account snapshots with date and customer_id. Include status or mrr to distinguish inactive accounts. Without either column every listed ID counts as active.</p>
+<p>Upload both files together with dates and matching customer_id columns to compare reviews from accounts that left and stayed. IDs are discarded after matching. Missing accounts count as departures, so use complete snapshots.</p>
 <p>For daily totals by tier, use day, tier and active. Include every tier on every date. Review text can also use review, comment or text. Ratings range from 1 to 5.</p>
 </details>
 <p id="preview" role="status" hidden></p>
-<div class="actions"><button id="submit" class="primary">Analyze files</button><button type="button" id="sample">Try sample CSVs</button></div>
+<div class="actions"><button id="submit" class="primary">Analyze files</button><button type="button" id="sample">Try sample CSVs</button><button type="button" id="flow-demo">Try product data demo</button></div>
 <small id="privacy">Your counts and reviews stay in this local workspace. Sample files won’t replace your data.</small>
 </form>
 <p id="status" role="status">Checking saved files…</p>
 <div id="history" hidden>
+<div class="meta"><button id="connected" hidden>Use connected data</button><button id="saved" hidden>Return to saved data</button></div>
 <div class="meta"><span id="source"></span><label id="period-label">Compare <select id="period"></select></label></div>
 <p id="trend" class="note"></p><button id="largest" hidden>Investigate the largest drop →</button>
 </div>
@@ -69,6 +71,8 @@
 <button class="primary">Check reviews</button> <button type="button" id="cancel-paste">Cancel</button>
 </form>
 <p id="summary"></p>
+<p id="linked" class="note" hidden></p>
+<div id="usage" hidden></div>
 <blockquote id="quote"></blockquote>
 <details id="details"><summary>Read the reviews</summary><ol id="reviews"></ol></details>
 </section>
@@ -81,7 +85,12 @@
 </section>
 <section id="advice">
 <h2>What to try next</h2>
+<p id="movement"></p>
 <p id="lead"></p><p id="recommendation"></p>
+<details id="reasoning">
+<summary>How did we reach this conclusion?</summary>
+<ul id="evidence"></ul>
+</details>
 <button type="button" id="tailor" hidden>Tailor this test with Gemini</button>
 <p class="note" id="tailor-note" role="status"></p>
 </section>

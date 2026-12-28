@@ -16,6 +16,7 @@ from fastapi import (
     UploadFile,
 )
 from pydantic import Field, ValidationError
+from app.feedback import ReviewIndex
 
 from intellim import (
     activity,
@@ -100,21 +101,21 @@ def router(guest):
             checked(saas.Product.model_validate_json, product) if product else None
         )
         if details and not customers and market.context(state):
-            previous = market.context(state)
-            if (details.company.casefold(), details.website) != (
-                previous["company"].casefold(),
-                previous["website"],
-            ):
+            if market.identity(details.model_dump()) != market.identity(market.context(state)):
                 raise HTTPException(422, "Choose a customer CSV for the new product.")
+        snapshots = {}
+        review_index = ReviewIndex()
         if customers:
             history = checked(
-                retention_csv.customers, customers.file.read(retention_csv.LIMIT + 1)
+                retention_csv.customers, customers.file.read(retention_csv.LIMIT + 1),
+                snapshots=snapshots,
             )
         else:
             history = current.get("history", [])
         if reviews:
             comments = checked(
-                retention_csv.reviews, reviews.file.read(retention_csv.LIMIT + 1)
+                retention_csv.reviews, reviews.file.read(retention_csv.LIMIT + 1),
+                snapshots=snapshots, index=review_index,
             )
         else:
             comments = [] if customers else current.get("reviews", [])
@@ -125,6 +126,7 @@ def router(guest):
         )
         if not counts:
             raise HTTPException(422, "Choose a customer CSV with at least two dates.")
+        duplicates = review_index.duplicates if reviews or customers else current.get("duplicates", 0)
         if not preview:
             if details:
                 if state.get_state("saas_profile"):
@@ -138,12 +140,14 @@ def router(guest):
                     state.set_state("saas_product", details.model_dump_json())
             state.set_state(
                 retention_csv.key(state),
-                json.dumps({"history": history, "reviews": comments}),
+                json.dumps({"history": history, "reviews": comments, "duplicates": duplicates}),
             )
         return {
             "snapshots": len(history),
             "counts": counts,
             "reviews": len(comments),
+            "duplicates": duplicates,
+            "linked": sum("outcome" in row for row in comments),
             "matched": len(retention_csv.in_period(comments, counts)),
             "dated": bool(comments and "day" in comments[0]),
         }
@@ -155,9 +159,9 @@ def router(guest):
         profile: Annotated[dict | None, Depends(workspace.accounts.active)],
         state=scope,
     ):
-        imports = (
-            workspace.review_labels(profile) if profile and query.mode == "auto" else []
-        )
+        product = market.context(state) or {}
+        same_company = profile and product.get("company", "").casefold() == profile["company"].casefold()
+        imports = workspace.review_labels(profile) if same_company and query.mode == "auto" else []
         result = checked(retention.build, state, query, imports)
         if result["status"] == "pending":
             if analyst.configured():
@@ -303,7 +307,7 @@ def router(guest):
         with state._conn() as db:
             has_ledger = (
                 db.execute(
-                    "SELECT 1 FROM runtime_state WHERE state_key='analysis_ledger'"
+                    "SELECT 1 FROM runtime_state WHERE state_key=?", (investigation.ledger_key(state),)
                 ).fetchone()
                 is not None
             )
@@ -322,6 +326,7 @@ def router(guest):
             "activity": activity.report(state),
             "page_monitor": discovery.page_monitor(),
             "has_ledger": has_ledger,
+            "legacy_ledger": not has_ledger and bool(state.get_state("analysis_ledger")),
             "llm_configured": analyst.configured(),
             "analyst_provider": analyst.provider()
             if analyst.provider() in ("gemini", "local", "freellmapi")

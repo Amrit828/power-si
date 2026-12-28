@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from intellim import market, public_web
+from intellim import market, public_web, releases
 
 FEED = "https://news.google.com/rss/search"
 LOCK = Lock()
@@ -162,6 +162,8 @@ def parse(content, target, channel, now):
                 continue
         yield {
             "published": stamp.isoformat(),
+            "observed": now.isoformat(),
+            "source": "google_news",
             "title": title,
             "url": link,
             "publisher": domain,
@@ -177,6 +179,13 @@ def collect(job):
     except (httpx.HTTPError, OSError, ValueError, ET.ParseError):
         return None
     return items
+
+
+def collect_releases(domain, repo, now):
+    try:
+        return releases.fetch(domain, repo, now, DAYS)
+    except (httpx.HTTPError, OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def cache_key(state):
@@ -208,11 +217,13 @@ def refresh(state, *, force=False):
         key = cache_key(state)
         old = json.loads(state.get_state(key, "{}"))
         companies = rivals(state)
+        pinned = {r["domain"]: repo for r in companies if (repo := releases.repository(r["domain"]))}
         if (
             old.get("checked")
             and not force
             and now - datetime.fromisoformat(old["checked"]) < timedelta(hours=1)
             and set(old["entries"]) == {r["domain"] for r in companies}
+            and old.get("repos", {}) == pinned
         ):
             return report(state)
         jobs = {r["domain"]: list(targets(r)) for r in companies}
@@ -222,13 +233,18 @@ def refresh(state, *, force=False):
                 domain: [pool.submit(collect, (t, c, now)) for t, c in sources]
                 for domain, sources in jobs.items()
             }
+            for domain, repo in pinned.items():
+                tasks[domain].append(pool.submit(collect_releases, domain, repo, now))
             for domain, results in tasks.items():
                 prior = old.get("entries", {}).get(domain, {})
                 # A short feed or a provider outage must not erase earlier observations.
                 items = {}
                 responses = [future.result() for future in results]
                 success = sum(batch is not None for batch in responses)
-                for batch in [prior.get("items", []), *responses]:
+                prior_items = prior.get("items", [])
+                if old.get("repos", {}).get(domain) != pinned.get(domain):
+                    prior_items = [row for row in prior_items if row.get("source") != "github"]
+                for batch in [prior_items, *responses]:
                     for item in batch or []:
                         if now - datetime.fromisoformat(item["published"]) >= timedelta(
                             days=DAYS
@@ -237,9 +253,12 @@ def refresh(state, *, force=False):
                         normalized = re.sub(
                             r"\W+", " ", item["title"].casefold()
                         ).strip()
-                        if normalized not in items or item["channel"]:
+                        if item.get("source") == "github":
+                            normalized = item["url"]
+                        if normalized not in items or (item["channel"] and not items[normalized]["channel"]):
                             items[normalized] = item
                 entries[domain] = {
+                    "release_status": ("failed" if responses[-1] is None else "ok") if domain in pinned else "unconfigured",
                     "status": "ok"
                     if success == len(results)
                     else "partial"
@@ -254,6 +273,6 @@ def refresh(state, *, force=False):
                 }
         if companies and key == cache_key(state):
             state.set_state(
-                key, json.dumps({"checked": now.isoformat(), "entries": entries})
+                key, json.dumps({"checked": now.isoformat(), "entries": entries, "repos": pinned})
             )
         return report(state)

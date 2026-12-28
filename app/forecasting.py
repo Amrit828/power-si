@@ -6,6 +6,16 @@ import math
 from typing import Any
 
 
+def missing_month(rows: list[dict]) -> str | None:
+    """Forecast only equally spaced observations, including year boundaries."""
+    for previous, current in zip(rows, rows[1:]):
+        year, month = map(int, previous["month"].split("-"))
+        expected = f"{year + month // 12:04d}-{month % 12 + 1:02d}"
+        if current["month"] != expected:
+            return expected
+    return None
+
+
 def _ols_predict(ys: list[float], horizon: int) -> tuple[list[float], list[float]]:
     n = len(ys)
     mean_x = (n - 1) / 2
@@ -51,10 +61,9 @@ def _tune_holt(ys: list[float]) -> tuple[float, float, float]:
     for alpha in (0.35, 0.55, 0.75):
         for beta in (0.15, 0.3):
             for phi in (0.8, 0.92):
-                errs = []
-                for idx in range(start, len(ys)):
-                    _, fc = _holt_damped_predict(ys[:idx], 1, alpha, beta, phi)
-                    errs.append(abs(ys[idx] - fc[0]))
+                # Holt's fitted values are one-step predictions before each update.
+                fitted, _ = _holt_damped_predict(ys, 0, alpha, beta, phi)
+                errs = [abs(ys[idx] - max(0, fitted[idx])) for idx in range(start, len(ys))]
                 mae = sum(errs) / len(errs)
                 if mae < best_mae:
                     best_mae = mae
@@ -65,7 +74,8 @@ def _tune_holt(ys: list[float]) -> tuple[float, float, float]:
 def _backtest_mae(ys: list[float], predict_fn) -> tuple[float | None, list[float]]:
     if len(ys) < 5:
         return None, []
-    start = max(3, len(ys) // 2)
+    # All candidates, including XGBoost, must be judged on the same months.
+    start = max(3, len(ys) - 4)
     residuals = []
     for idx in range(start, len(ys)):
         _, fc = predict_fn(ys[:idx], 1)
@@ -110,7 +120,7 @@ def _try_xgboost_quantile(rows: list[dict], review_periods: list[dict] | None,
     errs = []
     for split in range(max(6, len(X) - 4), len(X)):
         model = xgb.XGBRegressor(objective="reg:quantileerror", quantile_alpha=0.5,
-                                 n_estimators=40, max_depth=3, learning_rate=0.08, verbosity=0)
+                                 n_estimators=50, max_depth=3, learning_rate=0.08, verbosity=0)
         model.fit(X[:split], y[:split])
         errs.append(abs(y[split] - float(model.predict([X[split]])[0])))
     mae = sum(errs) / len(errs)
@@ -152,7 +162,7 @@ def forecast_mrr(rows: list[dict], *, review_periods: list[dict] | None = None,
                  horizon: int = 3) -> dict | None:
     """Compare Holt damped trend, OLS linear trend, and optional XGBoost quantile model."""
     n = len(rows)
-    if n < 3 or horizon < 1:
+    if n < 3 or horizon < 1 or missing_month(rows):
         return None
     horizon = min(horizon, 12)
     ys = [float(r["mrr_cents"]) for r in rows]
@@ -162,10 +172,12 @@ def forecast_mrr(rows: list[dict], *, review_periods: list[dict] | None = None,
     ols_fit, ols_preds = _ols_predict(ys, horizon)
 
     # Candidate 2: Holt's Damped Linear Trend.
-    alpha, beta, phi = _tune_holt(ys)
-    holt_fn = lambda data, h: _holt_damped_predict(data, h, alpha, beta, phi)
+    def holt_fn(data, h):
+        return _holt_damped_predict(data, h, *_tune_holt(data))
+
     holt_mae, holt_res = _backtest_mae(ys, holt_fn)
-    holt_fit, holt_preds = holt_fn(ys, horizon)
+    alpha, beta, phi = _tune_holt(ys)
+    holt_fit, holt_preds = _holt_damped_predict(ys, horizon, alpha, beta, phi)
 
     models_eval: dict[str, dict[str, Any]] = {
         "linear_ols": {
@@ -233,6 +245,7 @@ def forecast_mrr(rows: list[dict], *, review_periods: list[dict] | None = None,
     slope_est = round((points[-1]["p50_cents"] - rows[-1]["mrr_cents"]) / horizon)
     return {
         "method": winner,
+        "backtest_months": len(ols_res),
         "backtest_mae_cents": {k: v["mae_cents"] for k, v in models_eval.items()},
         "monthly_slope_cents": slope_est,
         "residual_std_cents": round(sigma) if sigma is not None else None,

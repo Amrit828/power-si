@@ -255,8 +255,8 @@
       });
       initialized=true;
     }
-    el('ledger-note').textContent=db.has_ledger?'Importing replaces the active ledger. Daily metrics stay separate.':'This stays separate from daily metrics.';
-    if(!source||db.rows.length&&!hadMetrics){
+    el('ledger-note').textContent=db.has_ledger?'Importing replaces the active ledger. Daily metrics stay separate.':db.legacy_ledger?'An older ledger has no verified company. Import its CSV again under the correct product to use it.':'This stays separate from daily metrics.';
+    if(!source||db.rows.length&&!hadMetrics||source==='ledger'&&!db.has_ledger){
       const preferLedger=!source&&new URLSearchParams(location.search).get('source')==='ledger';
       source=preferLedger&&db.has_ledger?'ledger':db.rows.length?'business':db.has_ledger?'ledger':'example';
     }

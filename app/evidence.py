@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.accounts import active, database, tracked
-from app.feedback import classify
+from app.feedback import ReviewIndex, classify
 from app.gemini import GeminiError, GeminiInterpreter, get_interpreter
 from app.pricing_fetch import fetch_and_save, refresh_discovered
 from app.radar import SOURCES, named_prices, refresh
@@ -116,6 +116,7 @@ def parse_rows(kind: Source, content: str) -> list[dict]:
     reader = csv.DictReader(io.StringIO(content.lstrip("\ufeff")), strict=True)
     required = {"month", "mrr_usd"} if kind == "revenue" else {"date", "stars", "body"}
     seen = set()
+    review_index = ReviewIndex()
     rows = []
     try:
         headers = reader.fieldnames or []
@@ -141,6 +142,9 @@ def parse_rows(kind: Source, content: str) -> list[dict]:
                 body = row["body"].strip()
                 if not 1 <= stars <= 5 or not body or len(body) > 4000:
                     raise ValueError("Invalid rating or review")
+                reviewer = next((row.get(k) for k in ("customer_id", "account_id", "user_id", "subscriber_id") if row.get(k)), "")
+                if not review_index.include(body, row["date"].strip(), stars, reviewer, row.get("review_id")):
+                    continue
                 mood, topic = classify(stars, body)
                 rows.append({"month": month, "sentiment": mood, "topic": topic})
             if len(rows) > 5000:

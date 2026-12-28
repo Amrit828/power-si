@@ -13,6 +13,8 @@ For the CSV investigation, Market radar and daily forecasts, run these commands 
 
 Open [Customer retention](http://127.0.0.1:8765/) and choose **Try sample CSVs** or upload customer history and optional reviews. The [revenue workspace](http://127.0.0.1:8765/desk) shares account sessions with the analysis tools. See [the integration guide](SAAS.md) for CSV formats, source coverage and verification. Publisher page checks are off by default in this mode. Stripe is disconnected.
 
+For a repeatable demo, follow [two different diagnoses for the same customer decline](SAAS.md#reproduce-two-different-diagnoses). The example files work offline.
+
 ## Run the standalone revenue workspace
 
 From PowerShell in this folder
@@ -55,7 +57,9 @@ The review importer also accepts a public HTTPS CSV feed or a page containing da
 
 The model interprets the question and selects relevant evidence. Python calculates the figures. The assistant can summarize computed facts, and a numeric check falls back to the factual summary if the model changes dollar amounts. A model outage uses conservative local routing. The tool trace records provider errors and fallback use.
 
-Pricing simulations assume the listed monthly price applies to all customers and customer count stays constant. Annual adoption is a user-provided assumption. Immediate cash assumes annual customers pay upfront and everyone else pays monthly. These estimates do not predict actual retention.
+Pricing simulations assume the listed monthly price applies to affected accounts. The tool checks the requested group against available MRR at that rate. Review counts cannot establish how many people pay. Annual simulations assume 25% of MRR switches if no account count or percentage is given. Immediate cash assumes annual customers pay upfront and everyone else pays monthly. These estimates do not predict actual retention.
+
+Monthly forecasts require at least three consecutive months. With five or more observations, competing models use the same last two to four held-out months. Each step tunes Holt on earlier observations only. The displayed ranges have unverified coverage. Daily forecasts use a separate calibration workflow.
 
 ## Competitor evidence
 

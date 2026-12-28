@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from app.accounts import tracked
 from app.evidence import read_indexes, review_periods
+from app.forecasting import missing_month
 from app.scenarios import rounded_cents
 
 
@@ -65,7 +66,7 @@ def linear_baseline_forecast(rows: list[dict], horizon: int = 3) -> dict | None:
     Requires at least 3 monthly points.
     """
     n = len(rows)
-    if n < 3 or horizon < 1:
+    if n < 3 or horizon < 1 or missing_month(rows):
         return None
     horizon = min(horizon, 12)
     ys = [r["mrr_cents"] for r in rows]

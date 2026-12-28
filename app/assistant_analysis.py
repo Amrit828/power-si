@@ -124,6 +124,8 @@ def _merge_followup(question: str, prev_calls: list[dict], ctx: dict) -> ToolPla
 
     user_match = re.search(r"\b(\d+)\s+(?:users?|customers?|accounts?|subscribers?|people|clients?)\b", q)
     pct_match = re.search(r"(\d+(?:\.\d+)?)\s*%", q)
+    if re.search(r"\b(lose|lost|churn|cancel|forecast|predict|raise|lower|increase|decrease|cut)\b", q):
+        return None
     annual = "annual" in q or "yearly" in q
     monthly = "monthly" in q
     forecast_m = re.search(r"(\d+)\s+months?", q)
@@ -132,20 +134,26 @@ def _merge_followup(question: str, prev_calls: list[dict], ctx: dict) -> ToolPla
     if last_scenario and (user_match or pct_match or annual or monthly):
         updated = {**last_scenario}
         if user_match:
-            updated["user_count"] = int(user_match[1])
+            if updated.get("churn_count") is not None:
+                updated["churn_count"] = int(user_match[1])
+            else:
+                updated["user_count"] = int(user_match[1])
+                updated["adoption_percent"] = None
             updated["use_negative_review_users"] = False
         if annual:
             updated["billing"] = "annual"
         elif monthly:
             updated["billing"] = "monthly"
+            updated["adoption_percent"] = None
         if pct_match:
             val = float(pct_match[1])
-            if updated.get("discount_percent") is not None or "off" in q or "discount" in q:
+            if updated.get("billing") == "annual" and re.search(r"adopt|switch|take|%\s+of (?:users|customers)", q):
+                updated["adoption_percent"] = val
+                updated["user_count"] = None
+            elif updated.get("discount_percent") is not None or "off" in q or "discount" in q:
                 updated["discount_percent"] = val
             elif updated.get("price_change_percent") is not None or "price" in q or "raise" in q:
                 updated["price_change_percent"] = val
-            elif annual and ("adopt" in q or "switch" in q or "take" in q):
-                updated["adoption_percent"] = val
         calls = [ToolCall(**updated)]
         if ctx["reviews"]["total"] and updated.get("discount_percent") is not None:
             calls.append(ToolCall(name="review_summary"))
@@ -212,13 +220,13 @@ def local_plan_tools(question: str, ctx: dict, records: dict, prev_calls: list[d
             use_negative_review_users=neg_ref and user_count is None,
             discount_percent=disc_pct,
             billing="annual" if annual else "monthly",
-            adoption_percent=adopt_pct if annual else None,
+            adoption_percent=adopt_pct,
         ))
         if asks_reviews or neg_ref:
             calls.append(ToolCall(name="review_summary"))
     elif raise_match or lower_match:
         pct = float(raise_match[1]) if raise_match else -float(lower_match[1])
-        calls.append(ToolCall(name="cohort_adjustment", price_change_percent=pct))
+        calls.append(ToolCall(name="cohort_adjustment", price_change_percent=pct, user_count=user_count))
     elif churn_match:
         calls.append(ToolCall(name="cohort_adjustment", churn_count=int(churn_match[1])))
     elif pct_match and re.search(r"\b(what if|if|grow|grows|lift|fall|falls|drop|drops|decreas|increas|hypothetical)\b", q) and asks_revenue:
@@ -273,8 +281,9 @@ You route a founder's SaaS question (including multi-turn follow-ups) to one or 
 analytical tools using the verified workspace context and recent conversation history provided.
 Resolve pronouns and short follow-ups ("what about 20 users?", "make it annual", "why?",
 "compare that to Baremetrics") against conversation_history!
-NEVER refuse just because per-account billing tiers are absent — use cohort_adjustment with
-the workspace's listed_monthly_price and note assumptions.
+Use the workspace's listed_monthly_price as an explicit assumption for per-account scenarios.
+Never infer paying account counts from review counts. Use explicit counts supplied by the founder.
+Use one change per cohort_adjustment call. For annual adoption use a count or a percentage, never both.
 
 Available tools (you may return multiple calls for compound questions):
 1. revenue_summary: historical MRR, MoM/range comparisons, peak/trough, ARR run rate, anomaly
@@ -377,6 +386,8 @@ def _execute_plan(plan: ToolPlan, ctx: dict, profile: dict, records: dict,
             continue
 
         tool_facts = out.get("facts", [])
+        if out.get("blocked"):
+            return {**out, "sections": [{"title": "Check the scenario", "items": tool_facts}]}
         tool_recs = out.get("recommendations", [])
         facts.extend(tool_facts)
         facts.extend(tool_recs)
@@ -477,7 +488,7 @@ def analyze(query: AnalysisQuestion, profile=Depends(signed_in),
     else:
         answer = "\n".join(f"- {f}" for f in facts) if facts else "There is no matching evidence in this workspace yet."
 
-    if facts and model_available:
+    if facts and model_available and not bundle.get("blocked"):
         try:
             response = interpreter.structured(
                 "Answer the founder's question concisely as a scannable bulleted list using ONLY the "

@@ -23,6 +23,16 @@ try{
   await page.locator('#inputs').waitFor();
   assert(await page.locator('#story').isHidden());
   await inspect('start');
+  await page.click('#flow-demo');
+  await page.locator('#usage h3').filter({hasText:'USD 90'}).waitFor();
+  await page.locator('#usage summary').click();
+  assert.match(await page.locator('#usage').innerText(),/100 visitors.*20 signups.*10 activated.*2 paid/);
+  assert.match(await page.locator('#usage').innerText(),/3 of 3 accounts/);
+  await inspect('flow');
+  await page.selectOption('#period','2026-02-28');
+  await page.locator('#usage h3').filter({hasText:'USD 20'}).waitFor();
+  await page.click('#saved');
+  await page.locator('#inputs').waitFor();
   await page.click('#sample');
   await page.locator('#balance').filter({hasText:'12.0%'}).waitFor();
   await page.selectOption('#period','2026-03-31');

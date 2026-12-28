@@ -4,6 +4,14 @@ Follow [the Windows setup instructions](README.md) and use one worker on loopbac
 
 The dashboard and retention investigation share sign-in and monthly review labels. Customer snapshots, subscription ledgers and daily metrics have separate imports. The original Power SI endpoints keep their names. Use /api/saas/ask and /api/saas/simulate for daily forecasts.
 
+## Reproduce two different diagnoses
+
+Use a disposable workspace. Each import replaces the current retention files for that product. These fixtures are synthetic.
+
+1. Upload [arrivals](data/examples/retention-arrivals.csv) and [feedback](data/examples/retention-feedback.csv) together. In March, active accounts fell from 10 to 9. One account left in each period, but arrivals fell from three to zero. The first check is the signup and reactivation funnel.
+2. Replace the customer file with [departures](data/examples/retention-departures.csv) and upload the **same feedback** again. The count still fell from 10 to 9. Five accounts left and four arrived. Two reviews from accounts that left mention pricing. Neither of the two reviews from accounts that stayed mentions pricing. The suggested pricing test is a hypothesis.
+3. Expand **How did we reach this conclusion?** to see the arithmetic. Each upload includes one duplicate review. Select the earlier period to verify that March feedback disappears.
+
 ## Customer history and reviews
 
 The [home page](http://127.0.0.1:8765/) checks customer history and optional reviews in one form. Use **Try sample CSVs** for an isolated preview, or download [customers.csv](web/customers.csv) and [reviews.csv](web/reviews.csv) as templates. Add public product details to start competitor discovery. Your current watchlist is reused when available.
@@ -12,7 +20,13 @@ The customer CSV needs at least two dates. Use `date,active_customers` or comple
 
 Review CSVs need a `body` column and can include `date` and `stars` from 1 to 5. Reviews after the starting snapshot through the ending date are included. Undated reviews are labeled and included in every interval. Use UTF-8 files up to 10 MB and 50,000 rows each. The preview is read-only. **Analyze files** saves totals and review evidence in the local workspace without retaining customer IDs or altering the forecast ledger. A new customer file replaces the previous retention import for that product. A review file alone replaces only its reviews.
 
+Supply a stable `review_id` when available. Conflicting copies are rejected. Otherwise the importer compares normalized review text, date and customer ID when available. Identical anonymous comments on the same date may be merged. Upload both files together with matching `customer_id` values and dated feedback to label reviews from opening accounts that left or stayed. Only the outcome is saved alongside the review. Review counts can include multiple comments from one account.
+
+The diagnosis compares arrivals and departures across three complete snapshots with equal spacing or a consistent calendar cadence. It treats reactivations as arrivals and missing accounts as inactive. Verify that each snapshot covers all accounts. Competitor news must fall after the opening date through the closing date. Current offers remain visible as context.
+
 You can also paste feedback or explicitly simulate a labeled set of comments. These temporary changes leave saved files intact. Local keyword and sentiment rules summarize complaints. Ties and weak evidence stay visible. Use **Tailor this test with Gemini** for a product-specific experiment. This optional request sends the broad issue category, the public product description and public competitor information. It omits raw reviews and customer counts. Local advice stays available if Gemini cannot return a suitable proposal. A proposed test does not establish causation.
+
+Subscription ledgers and their saved review associations are separated by company and website within a workspace. For imports made before this separation, reimport the ledger under the correct product and reattach its reviews. Legacy rows stay on disk without an assumed owner. Products with the same company and website share an identity. Use separate workspaces for separate products on the same site or for different companies with daily financial history.
 
 Product descriptions come from the active discovery record. Price amounts and billing terms come from saved watchlist observations. The optional Google Search lookup sends only missing competitor domains through the configured Gemini route. Search excerpts require grounding metadata and a matching first-party URL, remain unverified, and never enter the price history or forecast. The app reads saved feed headlines without accessing competitor pages.
 

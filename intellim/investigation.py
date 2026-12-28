@@ -68,14 +68,20 @@ def sample_csv():
     return buf.getvalue()
 
 
+def ledger_key(state):
+    # Unscoped legacy ledgers cannot reliably be assigned to a product.
+    return "analysis_ledger:" + market.identity(market.context(state))
+
+
 def workspace(state, source):
     if source == "example":
         return "example"
     if source == "ledger":
-        raw = state.get_state("analysis_ledger")
+        owner = ledger_key(state)
+        raw = state.get_state(owner)
         if not raw:
             raise ValueError("Import a subscription ledger first.")
-        return "ledger:" + hashlib.sha256(raw.encode()).hexdigest()
+        return owner + ":" + hashlib.sha256(raw.encode()).hexdigest()
     business = saas.profile(state)
     return "business:" + market.key(
         [business.company, business.website, business.currency]
@@ -111,7 +117,7 @@ def import_csv(state, raw, currency):
     if len(dates) < 2:
         raise ValueError("Include at least two complete dated snapshots.")
     state.set_state(
-        "analysis_ledger", json.dumps({"currency": currency, "rows": normalized})
+        ledger_key(state), json.dumps({"currency": currency, "rows": normalized})
     )
     return {"rows": len(rows), "days": len(dates)}
 
@@ -200,7 +206,7 @@ def snapshots(state, source):
         rows = example_ledger()
         currency = "USD"
     else:
-        raw = state.get_state("analysis_ledger")
+        raw = state.get_state(ledger_key(state))
         if not raw:
             raise ValueError("Import a subscription ledger first.")
         data = json.loads(raw)

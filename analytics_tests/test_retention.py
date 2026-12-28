@@ -148,6 +148,50 @@ def test_ledger_real_reviews_no_synthetic_contamination(state):
         retention.build(state, retention.Request(before=25))
 
 
+def test_ledger_scoped_even_when_two_companies_import_identical_data(state):
+    raw = b"day,customer_id,segment,mrr\n2026-01-31,a,Pro,10\n2026-02-28,a,Pro,0\n"
+    investigation.import_csv(state, raw, "USD")
+    investigation.add_review(state, investigation.Review(
+        source="ledger", day="2026-02-07", stars=1, body="Roadtrip is too expensive."
+    ))
+    original = state.get_state("saas_product")
+    state.set_state("saas_product", '{"company":"Other"}')
+    assert not retention.build(state, retention.Request())["counts"]
+    with pytest.raises(ValueError, match="ledger"):
+        investigation.snapshots(state, "ledger")
+    investigation.import_csv(state, raw, "USD")
+    assert not retention.build(state, retention.Request())["reviews"]
+    state.set_state("saas_product", original)
+    assert retention.build(state, retention.Request())["quotes"] == ["Roadtrip is too expensive."]
+
+
+def test_future_competitor_post_cannot_drive_history(state):
+    state.set_state(retention_csv.key(state), json.dumps({
+        "history": retention_csv.customers(b"month,customers\n2026-02,10\n2026-03,9\n2026-11,8")
+    }))
+    def report(day):
+        return retention.build(state, retention.Request(
+            mode="paste", end=day, reviews="We need calendar integrations.\nOur tools never sync."
+        ))
+    march = report("2026-03-31")
+    assert all(not rival["post"] and not rival["related"] for rival in march["rivals"])
+    assert "Rider" not in march["takeaway"]
+    november = report("2026-11-30")
+    assert november["rivals"][0]["post"]["published"] == "2026-11-30"
+    assert "Rider" in november["takeaway"]
+
+
+def test_cannot_relabel_existing_daily_metrics(state):
+    saas.set_profile(state, saas.Profile(
+        company="Alpha", currency="USD", tiers={"Pro": 10}, margin=0.8,
+        cac=2, cash=5000, monthly_opex=200, monthly_ads=30, monthly_churn=0.02,
+    ))
+    assert saas.ingest(state, [{"day": "2026-01-31", "tier": "Pro", "active": 18}])["accepted"]
+    with pytest.raises(ValueError, match="separate workspace"):
+        saas.set_profile(state, saas.profile(state).model_copy(update={"company": "Beta"}))
+    assert saas.profile(state).company == "Alpha"
+
+
 def test_no_assumed_cause_and_label_import(state):
     tie = retention.build(
         state,

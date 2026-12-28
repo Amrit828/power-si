@@ -29,6 +29,16 @@ def key(data):
     )
 
 
+def identity(product):
+    """Keep evidence stable across edits to segments and marketing copy."""
+    product = product or {}
+    name = product.get("company", "").casefold()
+    site = product.get("website", "")
+    if not name and not site and product.get("product"):
+        return key(["", "", product["product"]])
+    return key([name, site])
+
+
 def current(state):
     data = context(state)
     if not data:

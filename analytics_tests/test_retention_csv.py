@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -104,3 +105,67 @@ def test_tier_counts_and_zero():
 def test_invalid_counts(raw):
     with pytest.raises(ValueError):
         retention_csv.customers(raw)
+
+
+def test_same_decline_and_reviews_different_drivers(client):
+    folder = Path(__file__).resolve().parents[1] / "data" / "examples"
+    reports = []
+    for name in ("arrivals", "departures"):
+        files = {
+            "customers": ("accounts.csv", (folder / f"retention-{name}.csv").read_bytes()),
+            "reviews": ("reviews.csv", (folder / "retention-feedback.csv").read_bytes()),
+        }
+        preview = client.post(IMPORT + "?preview=true", files=files).json()
+        assert preview["linked"] == preview["reviews"] == 4
+        assert preview["duplicates"] == 1
+        assert client.post(IMPORT, files=files).is_success
+        result = client.post(URL, json={}).json()
+        assert "demo-" not in json.dumps(result)
+        assert result["counts"]["before"] == 10 and result["counts"]["after"] == 9
+        assert result["topics"] == {"pricing": 2}
+        assert result["review_evidence"]["duplicates"] == 1
+        assert result["diagnosis"]["previous_start"] == "2026-01-31"
+        earlier = client.post(URL, json={"end": "2026-02-28"}).json()
+        assert not earlier["reviews"] and earlier["diagnosis"]["driver"] == "no_decline"
+        reports.append(result)
+    arrivals, departures = reports
+    assert arrivals["diagnosis"]["driver"] == "acquisition"
+    assert arrivals["diagnosis"]["arrival_delta"] == -3
+    assert arrivals["diagnosis"]["departure_delta"] == 0
+    assert "traffic" in arrivals["recommendation"] and not arrivals["can_tailor"]
+    assert departures["diagnosis"]["driver"] == "retention"
+    assert departures["diagnosis"]["departure_delta"] == 5
+    assert departures["review_evidence"]["left"] == {"reviews": 2, "mentions": 2}
+    assert "smaller plan" in departures["recommendation"]
+
+
+def test_contradictory_reviews_and_duplicate_conflict(client):
+    customers = b"month,customer_id\n2026-01,a\n2026-01,b\n2026-01,c\n2026-02,b\n2026-02,c"
+    reviews = (b"date,customer_id,review_id,body,stars\n2026-02,a,x,The app crashes.,2\n"
+               b"2026-02,b,y,Too expensive.,2\n2026-02,c,z,Overpriced.,1\n")
+    files = {"customers": ("a.csv", customers), "reviews": ("r.csv", reviews)}
+    assert client.post(IMPORT, files=files).is_success
+    out = client.post(URL, json={}).json()
+    assert out["review_evidence"]["contradicted"] and not out["can_tailor"]
+    assert "smaller plan" not in out["recommendation"]
+    files["reviews"] = ("r.csv", reviews + b"2026-02,c,z,Very fast.,5")
+    assert client.post(IMPORT, files=files).status_code == 422
+    assert client.post(URL, json={}).json()["reviews"] == out["reviews"]
+
+
+def test_fallback_deduplication_and_explicit_cancellation(client):
+    text = b"body,stars\nToo expensive.,1\n TOO   expensive.,1\nWe canceled because exports crash.,3"
+    files = {"customers": ("a.csv", CUSTOMERS), "reviews": ("b.csv", text)}
+    assert client.post(IMPORT, files=files).json()["duplicates"] == 1
+    out = client.post(URL, json={}).json()
+    assert out["topics"] == {"pricing": 1, "reliability": 1}
+    assert out["topic"] is None and out["diagnosis"]["driver"] == "totals"
+    pasted = client.post(URL, json={"mode": "paste", "reviews": "Too expensive.\ntoo expensive."}).json()
+    assert len(pasted["reviews"]) == 1
+    assert "smaller plan" not in pasted["recommendation"]
+
+
+def test_unmatched_periods_are_not_compared(client):
+    raw = b"day,customer_id\n2026-01-01,a\n2026-01-02,a\n2026-01-02,b\n2026-03-31,a"
+    assert client.post(IMPORT, files={"customers": ("accounts.csv", raw)}).is_success
+    assert client.post(URL, json={}).json()["diagnosis"]["driver"] == "unequal_intervals"

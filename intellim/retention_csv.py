@@ -5,10 +5,12 @@ import csv
 import io
 import json
 import re
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
+from app.feedback import ReviewIndex
 from intellim import market
 from intellim.config import settings
 
@@ -101,7 +103,7 @@ def active(row):
     return True
 
 
-def customers(raw):
+def customers(raw, *, snapshots=None):
     totals = defaultdict(dict)
     accounts = defaultdict(dict)
     for line, row in rows(raw, "Customer"):
@@ -155,6 +157,8 @@ def customers(raw):
     for stamp in dates:
         if accounts:
             current = {k for k, v in accounts[stamp].items() if v}
+            if snapshots is not None:
+                snapshots[stamp] = current
             point = {"day": stamp, "active": len(current)}
             if previous is not None:
                 point.update(
@@ -171,8 +175,10 @@ def customers(raw):
     return history
 
 
-def reviews(raw):
+def reviews(raw, *, snapshots=None, index=None):
     result = []
+    index = index or ReviewIndex()
+    dates = sorted(snapshots or {})
     for line, row in rows(raw, "Review"):
         body = field(
             row,
@@ -209,6 +215,14 @@ def reviews(raw):
                     f"Review CSV line {line} needs a rating of 1 to 5 stars."
                 )
             item["stars"] = int(float(row[rating]))
+        reviewer = row.get(field(row, IDS), "")
+        when = item.get("day", "")
+        if not index.include(item["text"], when, item.get("stars"), reviewer, row.get("review_id")):
+            continue
+        # Match only dated reviews from the opening population. Never persist IDs.
+        pos = bisect_left(dates, when)
+        if reviewer and 0 < pos < len(dates) and reviewer in snapshots[dates[pos - 1]]:
+            item["outcome"] = "stayed" if reviewer in snapshots[dates[pos]] else "left"
         result.append(item)
     return result
 
@@ -223,10 +237,7 @@ def example():
 
 
 def key(state):
-    product = market.context(state) or {}
-    return "retention_csv:" + market.key(
-        [product.get("company", "").casefold(), product.get("website", "")]
-    )
+    return "retention_csv:" + market.identity(market.context(state))
 
 
 def saved(state):

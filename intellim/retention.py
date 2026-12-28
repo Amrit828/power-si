@@ -8,10 +8,13 @@ from random import Random
 from typing import Literal
 
 from pydantic import Field
+from app.feedback import ReviewIndex, cancellation_complaint
 
 from intellim import (
     activity,
     analyst,
+    collection,
+    diagnosis,
     investigation,
     market,
     offers,
@@ -26,7 +29,7 @@ class Request(saas.Schema):
     reviews: str = Field(default="", max_length=30000)
     mode: Literal["auto", "simulate", "paste"] = "auto"
     seed: int = Field(default=0, ge=0, le=2**32)
-    source: Literal["auto", "ledger", "business", "sample"] = "auto"
+    source: Literal["auto", "ledger", "business", "sample", "connected", "pipeline_demo"] = "auto"
     end: date | None = None
     search_prices: bool = False
     tailor: bool = False
@@ -124,24 +127,24 @@ def sample(product, seed):
     return [{"stars": n, "text": t} for n, t in result]
 
 
-def balances(state, request):
+def balances(state, request, history=None):
     if request.source == "ledger" or (
-        request.source == "auto" and state.get_state("analysis_ledger")
+        request.source == "auto" and state.get_state(investigation.ledger_key(state))
     ):
         _, days = investigation.snapshots(state, "ledger")
-        a, b = sorted(days)[-2:]
-        moves, groups, _ = investigation.reconcile(days[a], days[b])
-        lost = sum(r["lost"] for r in groups)
-        joined = sum(r["movement"] == "joined" for r in moves)
-        return {
-            "source": "ledger",
-            "start": a,
-            "end": b,
-            "before": investigation.totals(days[a], False)["active"],
-            "after": investigation.totals(days[b], False)["active"],
-            "lost": lost,
-            "joined": joined,
-        }
+        snapshots = []
+        previous = None
+        for day in sorted(days):
+            active = {key for key, item in days[day].items() if offers.cents(item["mrr"]) > 0}
+            point = {"day": day, "active": len(active)}
+            if previous is not None:
+                point.update(lost=len(previous - active), joined=len(active - previous))
+            snapshots.append(point)
+            previous = active
+        if history is not None:
+            history.extend(snapshots)
+        end = request.end.isoformat() if request.end else None
+        return retention_csv.comparison(snapshots, end) | {"source": "ledger"}
     if state.get_state("saas_profile"):
         tiers = saas.profile(state).tiers
         counts = defaultdict(dict)
@@ -233,7 +236,7 @@ def issues(row):
     if not text:
         return [row["topic"]] if row.get("mood") == "negative" else []
     if row.get("stars"):
-        negative = row["stars"] <= 2
+        negative = row["stars"] <= 2 or cancellation_complaint(text)
     elif row.get("mood"):
         negative = row["mood"] == "negative"
     else:
@@ -259,8 +262,9 @@ def issues(row):
     return topics or ["other"]
 
 
-def interpret(rows):
-    hits = [issues(r) for r in rows]
+def interpret(rows, hits=None):
+    if hits is None:
+        hits = [issues(r) for r in rows]
     counts = Counter(t for tags in hits for t in tags)
     negative = sum(bool(tags) for tags in hits)
     leaders = [topic for topic, n in counts.most_common() if n == max(counts.values())]
@@ -301,7 +305,7 @@ def price_text(p):
     )
 
 
-def competitors(state, topic, quotes):
+def competitors(state, topic, quotes, counts):
     record = market.current(state)
     if record["status"] == "manual":
         return []
@@ -346,7 +350,16 @@ def competitors(state, topic, quotes):
             key=lambda p: p["amount"],
         )
         news = feeds.get(rival["domain"], [])
-        post = max(news, key=lambda p: relevance(p["title"]), default=None)
+        # Only dated, in-window news may influence a historical comparison.
+        eligible = []
+        for item in news:
+            try:
+                published = date.fromisoformat(item["published"][:10]).isoformat()
+            except (KeyError, TypeError, ValueError):
+                continue
+            if counts and counts["start"] < published <= counts["end"]:
+                eligible.append(item)
+        post = max(eligible, key=lambda p: (relevance(p["title"]), p["published"]), default=None)
         reason = rival.get("reason", "").strip()
         description = re.sub(
             r"^(provides|offers|specializes|helps|targets|delivers|focuses|competes|sells|combines|supports|is)\b",
@@ -369,6 +382,7 @@ def competitors(state, topic, quotes):
             {
                 "name": name,
                 "domain": rival["domain"],
+                "role": rival.get("role", "direct"),
                 "homepage": rival["homepage"],
                 "description": description or name,
                 "prices": [
@@ -377,11 +391,11 @@ def competitors(state, topic, quotes):
                 ],
                 "post": post,
                 "mentions": mentions,
-                "score": mentions * 20 + match + relevance(reason),
-                "related": bool(match or relevance(reason)),
+                "score": mentions * 20 + match,
+                "related": bool(match),
             }
         )
-    return sorted(results, key=lambda r: -r["score"])
+    return sorted(results, key=lambda r: (-r["mentions"], r["role"] != "direct", -r["score"]))
 
 
 def price_leads(rivals):
@@ -429,7 +443,7 @@ def takeaway(rivals, topic, counts):
     if not topic:
         return "The reviews don’t point to a single cause. Competitor offers alone can’t tell us why customers left."
     lead = next((r for r in rivals if r["mentions"]), None)
-    line = f"Investigate {topic} first. "
+    line = f"Treat {topic} as a possible explanation. "
     if lead:
         return (
             line
@@ -440,7 +454,10 @@ def takeaway(rivals, topic, counts):
             line
             + "The published offers don’t tell us how long customers wait for help. Compare wait times for those who left and those who stayed."
         )
-    if topic == "pricing" and any(r["prices"] for r in rivals):
+    if topic == "pricing" and any(
+        counts and counts["start"] < p["date"] <= counts["end"]
+        for r in rivals for p in r["prices"]
+    ):
         return (
             line
             + "Compare the total bill for the same number of people and the same usage, including annual commitments and any introductory discounts."
@@ -472,7 +489,7 @@ def pilot(product, topic, rivals):
                 "product": r["description"],
                 "announcement": r["post"]["title"] if r["post"] else "",
             }
-            for r in rivals
+            for r in rivals if r["related"] or r["mentions"]
         ],
     }
     value = analyst.gemini_json(
@@ -506,53 +523,99 @@ def pilot(product, topic, rivals):
 
 def build(state, request, imports=()):
     product = market.context(state) or {}
-    data = (
-        retention_csv.example()
-        if request.source == "sample"
-        else retention_csv.saved(state)
-        if request.source == "auto"
-        else {}
-    )
+    demo = request.source == "pipeline_demo"
+    connected = collection.saved(state, product) if product else {}
+    manual = retention_csv.saved(state)
+    if demo:
+        data = collection.example()
+    elif request.source == "sample":
+        data = retention_csv.example()
+    elif request.source == "connected":
+        if not connected:
+            raise ValueError("Collect a complete analytics export for this product first.")
+        data = connected
+    elif request.source == "auto":
+        data = manual if manual.get("history") else connected or manual
+    else:
+        data = {}
     history = data.get("history", [])
     counts = (
         retention_csv.comparison(
             history, request.end.isoformat() if request.end else None
         )
         if history
-        else balances(state, request)
+        else balances(state, request, history)
     )
     rows = []
+    if data.get("collection"):
+        counts["source"] = "connected"
     simulated = False
+    duplicates = 0
     if request.mode == "paste":
-        rows = [{"text": x.strip()} for x in request.reviews.splitlines() if x.strip()]
+        index = ReviewIndex()
+        rows = [{"text": x.strip()} for x in request.reviews.splitlines() if x.strip() and index.include(x)]
         if not rows:
             raise ValueError("Paste at least one review, one per line.")
         label = "Pasted reviews"
+        duplicates = index.duplicates
     elif request.mode == "auto" and data.get("reviews") and counts:
         all_reviews = data["reviews"]
+        duplicates = data.get("duplicates", 0)
         rows = retention_csv.in_period(all_reviews, counts)
-        label = "Sample reviews" if data.get("sample") else "Review CSV"
+        label = "Sample reviews" if data.get("sample") else "Connected reviews" if data.get("collection") else "Review CSV"
         label += (
             f" · {len(rows)} of {len(all_reviews)} in this period"
             if "day" in all_reviews[0]
             else " · Undated"
         )
+    elif request.mode == "auto" and data.get("collection"):
+        label = "No reviews in this export"
     elif request.mode == "auto":
         rows, label = stored_reviews(state, product, counts, imports)
     if request.mode == "simulate":
         rows = sample(product, request.seed)
         simulated = True
         label = "Simulated reviews"
-    topic, summary, quotes, topics = interpret(rows)
-    rivals = competitors(state, topic, quotes)
+    movement = diagnosis.movement(counts, history)
+    hits = [issues(row) for row in rows]
+    topic, summary, quotes, topics = interpret(rows, hits)
+    evidence = diagnosis.review_evidence(rows, hits, topic)
+    evidence.update(total=len(rows), duplicates=duplicates)
+    rivals = [] if demo else competitors(state, topic, quotes, counts)
     if request.search_prices:
         price_leads(rivals)
     suggestion = TESTS.get(
         topic,
         "Ask customers who left what prompted them to cancel. Ask those who stayed what nearly made them leave. Compare their answers before changing the product or its price.",
     )
+    lead = takeaway(rivals, topic, counts)
+    driver = movement["driver"]
+    single_mention = bool(topic and topics[topic] == 1)
+    only_stayers = bool(evidence["stayed"]["mentions"] and not evidence["left"]["mentions"])
+    if driver == "acquisition":
+        lead = "Start with signups and reactivations. Complaints from existing customers cannot explain missing arrivals on their own."
+        suggestion = "Compare traffic, trials and paid conversions by channel across the two periods. Check where new accounts dropped out before changing renewal prices."
+    elif evidence["contradicted"]:
+        lead = f"The feedback does not single out {topic} as a reason for leaving."
+        suggestion = "Compare exit interviews and usage for customers on the same plan who left and stayed before choosing a change."
+    elif driver == "no_decline":
+        suggestion = "Compare cancellations and renewals by plan before deciding whether a retention experiment is needed."
+    elif only_stayers:
+        lead = f"Only accounts that stayed mentioned {topic} in the matched feedback."
+        suggestion = "Collect feedback from departing accounts before testing a change."
+    elif single_mention:
+        lead = f"Only one review mentions {topic}. Verify it with departing customers before running an experiment."
+        if not (request.mode == "paste" and request.tailor):
+            suggestion = "Ask departing and renewing customers the same open-ended question about their decision. Compare their answers before acting."
+    if driver == "mixed":
+        lead = "Check signup conversion and cancellations separately. " + lead
     can_tailor = bool(
         topic
+        and not demo
+        and (not single_mention or request.mode == "paste")
+        and driver not in ("acquisition", "no_decline")
+        and not evidence["contradicted"]
+        and not only_stayers
         and product.get("product")
         and analyst.provider() in ("gemini", "freellmapi")
         and analyst.configured()
@@ -564,14 +627,19 @@ def build(state, request, imports=()):
     )
     if proposal:
         suggestion = proposal
-    if simulated or (data.get("sample") and request.mode == "auto"):
+    if simulated or data.get("sample"):
         suggestion = (
             "First check whether actual customers report the same problem. If they do, "
             + suggestion[0].lower()
             + suggestion[1:]
         )
     return {
-        "company": product.get("company") or product.get("website") or "Your product",
+        "company": "Synthetic SaaS demo" if demo else product.get("company") or product.get("website") or "Your product",
+        "collection": collection.evidence(data, counts, movement),
+        "has_connection": bool(connected),
+        "has_manual": bool(manual.get("history")),
+        "diagnosis": movement,
+        "review_evidence": evidence,
         "customer_text": customer_text(counts),
         "counts": counts,
         "history": history,
@@ -586,10 +654,10 @@ def build(state, request, imports=()):
         "quotes": quotes[:2],
         "reviews": rows[:100],
         "rivals": rivals,
-        "takeaway": takeaway(rivals, topic, counts),
+        "takeaway": lead,
         "recommendation": suggestion,
         "can_tailor": can_tailor,
         "tailored": bool(proposal),
-        "status": market.current(state)["status"],
+        "status": "demo" if demo else market.current(state)["status"],
         "can_search": research.enabled() and any(not r["prices"] for r in rivals),
     }

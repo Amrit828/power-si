@@ -68,7 +68,8 @@ function renderActivity(data){
   options(company,'All competitors',data.companies.map(c=>[c.domain,c.name]));
   const categories=[...new Set(data.companies.flatMap(c=>c.items.map(i=>i.category)))].sort();
   options(category,'All activities',categories.map(s=>[s,s]));
-  $('news-stamp').textContent='Google News RSS · '+(data.checked?'Last check '+dateText(data.checked):'No feed checks yet')+
+  const sources=data.companies.some(c=>['ok','failed'].includes(c.release_status))?'Google News RSS and GitHub releases':'Google News RSS';
+  $('news-stamp').textContent=sources+' · '+(data.checked?'Last check '+dateText(data.checked):'No feed checks yet')+
     (database.page_monitor?' · Page monitoring enabled':' · Page checks off');
   $('scan').disabled=!data.companies.length;
   function show(){
@@ -103,7 +104,7 @@ function renderActivity(data){
       items.map(i=>'<article class="news-item"><div><b>'+esc(i.company)+'</b><time datetime="'+esc(i.published)+'">'+
         new Date(i.published).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'})+'</time></div>'+
         '<div><a href="'+esc(i.url)+'" target="_blank" rel="noopener noreferrer">'+esc(i.title)+' ↗</a><small>'+
-        esc(i.publisher)+' · '+(i.channel?'Update channel':'Company publication')+'</small></div><span>'+esc(i.category)+'</span></article>').join('');
+        esc(i.publisher)+' · '+(i.source==='github'?'GitHub release':i.channel?'Update channel':'Company publication')+'</small></div><span>'+esc(i.category)+'</span></article>').join('');
   }
   company.onchange=category.onchange=period.onchange=show;
   show();
@@ -144,7 +145,8 @@ function renderDiscovery(record){
     const feed=database.sentiment.refresh.find(f=>f.company===c.name && f.source==='hackernews');
     const count=database.sentiment.groups.find(g=>g.company===c.name && g.source==='hackernews')?.current.n||0;
     const tone=feed?.status==='failed'?'Mention check failed':!feed?'Checking mentions…':count?count+(count===1?' mention':' mentions')+' in 90 days':'No recent matches'+(feed.latest?' · Last '+feed.latest:'');
-    return '<div class="rival"><b>'+link(c.homepage,c.name)+'</b><details><summary>Why this match?</summary>'+esc(c.reason)+'</details><div>'+source('pricing','Pricing')+source('changelog','Changelog')+link('https://hn.algolia.com/?type=comment&query='+encodeURIComponent(c.query||c.domain),tone)+'</div></div>';
+    const role=({direct:'Direct alternative',suite:'Larger suite',substitute:'Substitute'})[c.role]||'Direct alternative';
+    return '<div class="rival"><b>'+link(c.homepage,c.name)+'</b><details><summary>'+role+' · Why this match?</summary>'+esc(c.reason)+'</details><div>'+source('pricing','Pricing')+source('changelog','Changelog')+link('https://hn.algolia.com/?type=comment&query='+encodeURIComponent(c.query||c.domain),tone)+'</div></div>';
   }).join('');
   if(messages[status]) poll=setTimeout(async()=>{
     try{

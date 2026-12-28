@@ -99,9 +99,14 @@ def profile(state):
 def set_profile(state, value):
     if state.get_state("saas_profile"):
         prior = profile(state)
-        if (prior.currency, prior.tiers.keys()) != (value.currency, value.tiers.keys()):
+        changed_owner = market.identity(prior.model_dump()) != market.identity(value.model_dump())
+        if changed_owner or (prior.currency, prior.tiers.keys()) != (value.currency, value.tiers.keys()):
             with state._conn() as db:
                 if db.execute("SELECT 1 FROM saas_metrics LIMIT 1").fetchone():
+                    if changed_owner:
+                        raise ValueError(
+                            "Daily financial data belongs to this product. Use a separate workspace for another company."
+                        )
                     raise ValueError(
                         "Use a separate database for a different currency or cohort universe"
                     )

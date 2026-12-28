@@ -39,6 +39,10 @@ details{margin-top:9px;font-size:14px}li{margin-bottom:6px}
 #competitors details summary{font-weight:500}
 #competitors details p{padding-top:8px}
 #lead{font-weight:560}
+#usage{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
+#usage h3{font-size:18px;margin:0 0 5px}
+#usage p+p,#usage details p{margin-top:8px}
+#usage details[open]{padding:12px 16px;background:#f0eee8;border-radius:6px}
 #tailor{margin:16px 0 7px}
 #tailor-note:not(:empty){margin-top:9px}
 #advice{background:#fff;border:1px solid #e6ddcb;border-top:3px solid #cfac60;padding:24px;border-radius:7px}
