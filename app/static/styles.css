@@ -420,11 +420,20 @@ progress { width: 100%; accent-color: #bb573a; }
   font: inherit; color: inherit; background: white; border: 1px solid #c9c6bf;
   border-radius: 7px; padding: 5px 8px; margin-left: 6px;
 }
-#new-chat {
-  padding: 0 12px; min-height: 32px; font-size: .84rem;
+.chat-bar { flex-wrap: wrap; gap: 10px; }
+.chat-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#chat-select {
+  font: inherit; color: inherit; background: white; border: 1px solid #d9e0ea;
+  border-radius: 8px; padding: 4px 9px; min-height: 32px; font-size: .84rem;
+  max-width: 260px;
+}
+#new-chat, #delete-chat {
+  padding: 0 11px; min-height: 32px; font-size: .84rem;
   border: 1px solid #d9e0ea; background: white; border-radius: 8px;
 }
 #new-chat:hover { border-color: #96b3fb; background: #f5f8ff; }
+#delete-chat { color: #ae312e; }
+#delete-chat:hover { border-color: #e5a3a1; background: #fff5f5; }
 #review-detail, #chart-basis, #plot-status { color: var(--muted); font-size: .9rem; }
 .answer-panel { margin-top: 12px; overflow-wrap: anywhere; }
 .answer-panel canvas { display: block; width: 100%; height: auto; max-height: 240px; margin-top: 12px; }

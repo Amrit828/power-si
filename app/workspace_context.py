@@ -24,24 +24,33 @@ def compute_revenue_stats(rows: list[dict]) -> dict:
     trough = min(rows, key=lambda r: r["mrr_cents"])
     avg_cents = rounded_cents(Decimal(sum(values)) / len(values))
     deltas = []
+    has_gaps = False
     for prev, curr in zip(rows, rows[1:]):
+        py, pm = map(int, prev["month"].split("-"))
+        cy, cm = map(int, curr["month"].split("-"))
+        month_span = (cy - py) * 12 + (cm - pm)
+        gap_months = max(0, month_span - 1)
+        if gap_months:
+            has_gaps = True
         delta = curr["mrr_cents"] - prev["mrr_cents"]
         pct = float(round(Decimal(delta * 100) / prev["mrr_cents"], 2)) if prev["mrr_cents"] else None
         deltas.append({
             "from": prev["month"], "to": curr["month"],
             "delta_cents": delta, "delta_percent": pct,
+            "gap_months": gap_months,
         })
+    consecutive = [d for d in deltas if d["gap_months"] == 0]
     anomalies = []
-    if len(deltas) >= 3:
-        raw = [d["delta_cents"] for d in deltas]
+    if len(consecutive) >= 3:
+        raw = [d["delta_cents"] for d in consecutive]
         mean = sum(raw) / len(raw)
         var = sum((x - mean) ** 2 for x in raw) / len(raw)
         std = math.sqrt(var)
-        for d in deltas:
+        for d in consecutive:
             if d["delta_cents"] < 0 or (std > 0 and abs(d["delta_cents"] - mean) >= 1.5 * std):
                 anomalies.append(d)
     else:
-        anomalies = [d for d in deltas if d["delta_cents"] < 0]
+        anomalies = [d for d in consecutive if d["delta_cents"] < 0]
 
     return {
         "rows": rows,
@@ -55,6 +64,7 @@ def compute_revenue_stats(rows: list[dict]) -> dict:
         "average_cents": avg_cents,
         "arr_cents": latest["mrr_cents"] * 12,
         "deltas": deltas,
+        "has_gaps": has_gaps,
         "anomalies": anomalies,
     }
 

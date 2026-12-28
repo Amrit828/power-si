@@ -596,6 +596,33 @@ function updateLimitNotice(trace = []) {
   }
 }
 
+let activeThreadId = null;
+
+function syncChatControls(threads = []) {
+  const select = byId("chat-select");
+  const newBtn = byId("new-chat");
+  const delBtn = byId("delete-chat");
+  newBtn.hidden = !profile;
+  select.replaceChildren();
+  if (!threads.length) {
+    select.hidden = true;
+    delBtn.hidden = true;
+    return;
+  }
+  for (const t of threads) {
+    const label = t.title + (t.message_count ? " (" + t.message_count + ")" : "");
+    select.add(new Option(label, t.id));
+  }
+  select.hidden = false;
+  if (activeThreadId && threads.some(t => t.id === activeThreadId)) {
+    select.value = activeThreadId;
+  } else {
+    activeThreadId = threads[0].id;
+    select.value = activeThreadId;
+  }
+  delBtn.hidden = false;
+}
+
 function renderTurns(turns) {
   const thread = byId("chat-thread");
   thread.replaceChildren();
@@ -604,43 +631,96 @@ function renderTurns(turns) {
     thread.append(buildTurnCard(turn.question, turn.response));
   }
   thread.hidden = !turns.length;
-  byId("new-chat").hidden = !turns.length;
   if (turns.length) {
     previousQuestion = turns.at(-1).question;
     updateLimitNotice(turns.at(-1).response.trace || []);
+  } else {
+    previousQuestion = null;
+    byId("provider-limit").hidden = true;
+  }
+}
+
+async function refreshChatList(selectId = null) {
+  try {
+    const data = await request("/api/chats");
+    const threads = data.threads || [];
+    if (selectId) activeThreadId = selectId;
+    syncChatControls(threads);
+    return threads;
+  } catch {
+    return [];
+  }
+}
+
+async function openThread(threadId) {
+  if (!threadId) {
+    renderTurns([]);
+    return;
+  }
+  try {
+    const data = await request("/api/chats/" + encodeURIComponent(threadId));
+    activeThreadId = threadId;
+    byId("chat-select").value = threadId;
+    renderTurns(data.turns || []);
+  } catch (error) {
+    message("message", error.message);
   }
 }
 
 window.loadChat = async () => {
-  try {
-    const data = await request("/api/chat");
-    renderTurns(data.turns || []);
-  } catch { /* Leave empty if signed out or unavailable */ }
+  const threads = await refreshChatList();
+  if (threads.length) {
+    await openThread(activeThreadId || threads[0].id);
+  } else {
+    activeThreadId = null;
+    renderTurns([]);
+  }
 };
 
-byId("new-chat").onclick = async () => {
+byId("chat-select").onchange = () => openThread(byId("chat-select").value);
+
+byId("new-chat").onclick = () => {
+  // Start a fresh unsaved draft; the server creates & auto-titles the thread on first message.
+  activeThreadId = null;
+  previousQuestion = null;
+  byId("chat-thread").replaceChildren();
+  byId("chat-thread").hidden = true;
+  byId("data-result").hidden = true;
+  byId("provider-limit").hidden = true;
+  byId("delete-chat").hidden = true;
+  question.focus();
+};
+
+byId("delete-chat").onclick = async () => {
+  if (!activeThreadId) return;
   try {
-    await fetch("/api/chat", {method: "DELETE"});
-    previousQuestion = null;
-    byId("chat-thread").replaceChildren();
-    byId("chat-thread").hidden = true;
-    byId("data-result").hidden = true;
-    byId("new-chat").hidden = true;
-    byId("provider-limit").hidden = true;
+    const res = await fetch("/api/chats/" + encodeURIComponent(activeThreadId), {method: "DELETE"});
+    if (!res.ok) throw new Error("Could not delete this chat.");
+    activeThreadId = null;
+    await window.loadChat();
     question.focus();
-  } catch (error) { message("message", error.message); }
+  } catch (error) {
+    message("message", error.message);
+  }
 };
 
 window.askWorkspace = async prompt => {
-  const result = await request("/api/analyze", {question: prompt, previous_question: previousQuestion});
+  const result = await request("/api/analyze", {
+    question: prompt,
+    previous_question: previousQuestion,
+    thread_id: activeThreadId,
+  });
+  const isNewThread = !activeThreadId;
+  activeThreadId = result.thread_id || activeThreadId;
   const thread = byId("chat-thread");
   byId("data-result").hidden = true;
   const card = buildTurnCard(prompt, result);
   thread.append(card);
   thread.hidden = false;
-  byId("new-chat").hidden = false;
   previousQuestion = prompt;
   question.value = "";
   updateLimitNotice(result.trace || []);
+  await refreshChatList(activeThreadId);
+  if (isNewThread) byId("delete-chat").hidden = false;
   card.scrollIntoView({behavior: "smooth", block: "nearest"});
 };

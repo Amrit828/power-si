@@ -7,7 +7,7 @@ from calendar import month_abbr, month_name
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
 
 from app.accounts import tracked
@@ -15,7 +15,9 @@ from app.radar import page_checks
 from app.analysis_tools import (run_cohort_scenario, run_competitor_analysis,
                                 run_mrr_percent_scenario, run_revenue_analysis,
                                 run_review_analysis)
-from app.chat_store import append_turn, clear_turns, history_for_llm, last_tool_calls, load_turns
+from app.chat_store import (append_turn, clear_turns, create_thread, delete_thread,
+                            get_thread, history_for_llm, last_tool_calls,
+                            list_threads, load_turns)
 from app.evidence import AnalysisQuestion, read_indexes, signed_in, tool
 from app.gemini import GeminiError, GeminiInterpreter, get_interpreter
 from app.workspace_context import build_context
@@ -424,9 +426,45 @@ def _execute_plan(plan: ToolPlan, ctx: dict, profile: dict, records: dict,
     }
 
 
+class NewChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str | None = None
+
+
+@router.get("/chats")
+def get_chats(profile=Depends(signed_in)):
+    return {"threads": list_threads(profile["id"])}
+
+
+@router.post("/chats")
+def new_chat(body: NewChatRequest | None = None, profile=Depends(signed_in)):
+    title = body.title if body and body.title else "New chat"
+    return create_thread(profile["id"], title)
+
+
+@router.get("/chats/{thread_id}")
+def get_chat_thread(thread_id: str, profile=Depends(signed_in)):
+    thread = get_thread(profile["id"], thread_id)
+    if not thread:
+        raise HTTPException(404, "Chat thread not found.")
+    return {"thread": thread, "turns": load_turns(profile["id"], thread_id=thread_id, limit=50)}
+
+
+@router.delete("/chats/{thread_id}")
+def remove_chat_thread(thread_id: str, profile=Depends(signed_in)):
+    if not delete_thread(profile["id"], thread_id):
+        raise HTTPException(404, "Chat thread not found.")
+    return {"status": "deleted"}
+
+
 @router.get("/chat")
 def get_chat(profile=Depends(signed_in)):
-    return {"turns": load_turns(profile["id"], limit=30)}
+    threads = list_threads(profile["id"], limit=1)
+    latest_id = threads[0]["id"] if threads else None
+    return {
+        "thread_id": latest_id,
+        "turns": load_turns(profile["id"], thread_id=latest_id, limit=30) if latest_id else [],
+    }
 
 
 @router.delete("/chat")
@@ -440,7 +478,14 @@ def analyze(query: AnalysisQuestion, profile=Depends(signed_in),
             interpreter: GeminiInterpreter = Depends(get_interpreter)):
     records = read_indexes(profile)
     ctx = build_context(profile, competitors=tracked(profile), records=records)
-    turns = load_turns(profile["id"], limit=10)
+    active_thread = None
+    if query.thread_id:
+        active_thread = get_thread(profile["id"], query.thread_id)
+        if not active_thread:
+            raise HTTPException(404, "Chat thread not found.")
+        turns = load_turns(profile["id"], thread_id=active_thread["id"], limit=10)
+    else:
+        turns = []
     conv_history = history_for_llm(turns, limit=6)
     prev_calls = last_tool_calls(turns)
     trace = [tool("SQLite", f"Loaded workspace data and {len(conv_history)} prior turn(s).")]
@@ -553,5 +598,12 @@ def analyze(query: AnalysisQuestion, profile=Depends(signed_in),
     saved = append_turn(
         profile["id"], query.question, result,
         [c.model_dump(exclude_none=True) for c in plan.calls],
+        thread_id=active_thread["id"] if active_thread else None,
     )
-    return {**result, "turn_id": saved["id"], "created_at": saved["created_at"]}
+    return {
+        **result,
+        "turn_id": saved["id"],
+        "thread_id": saved["thread_id"],
+        "thread_title": saved["thread_title"],
+        "created_at": saved["created_at"],
+    }

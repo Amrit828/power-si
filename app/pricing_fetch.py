@@ -30,7 +30,7 @@ from app.gemini import API_ROOT, GeminiError
 PricingModel = Literal["fixed_monthly", "usage_based", "custom_quote", "performance_based", "unknown"]
 MAX_BYTES = 2_000_000
 MAX_TEXT = 16_000
-USER_AGENT = "Mozilla/5.0 (compatible; PowerSI-PricingRadar/1.0; +https://github.com)"
+USER_AGENT = "PowerSI-PricingRadar/1.0"
 TRUSTED_DIRECTORIES = (
     "g2.com", "capterra.com", "softwareadvice.com", "getapp.com", "trustradius.com", "vendr.com",
 )
@@ -98,22 +98,29 @@ def normalize_text(text: str) -> str:
     return " ".join(text.split())
 
 
-def _is_public_host(host: str) -> bool:
+def _resolve_public_ip(host: str) -> str | None:
     try:
         infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except OSError:
-        return False
+        return None
     if not infos:
-        return False
+        return None
+    addrs = []
     for info in infos:
-        addr = info[4][0]
         try:
-            ip = ipaddress.ip_address(addr)
+            ip = ipaddress.ip_address(info[4][0])
         except ValueError:
-            return False
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-            return False
-    return True
+            return None
+        if (not ip.is_global or ip.is_multicast or ip.is_reserved
+                or (ip.version == 6 and ip.ipv4_mapped)):
+            return None
+        addrs.append(ip)
+    v4 = [ip for ip in addrs if ip.version == 4]
+    return str((v4 or addrs)[0])
+
+
+def _is_public_host(host: str) -> bool:
+    return _resolve_public_ip(host) is not None
 
 
 def _same_domain(host: str, domain: str) -> bool:
@@ -138,13 +145,23 @@ def safe_https_url(url: str, domain: str, *, check_dns: bool = True) -> bool:
 
 
 def _read_limited(client: httpx.Client, url: str, domain: str) -> tuple[str, str]:
-    """Fetch HTTPS HTML on the target domain with redirect and size guards."""
+    """Fetch HTTPS HTML on the target domain with pinned-IP, redirect, and size guards."""
     current = url
     for _ in range(4):
-        if not safe_https_url(current, domain):
+        if not safe_https_url(current, domain, check_dns=False):
             raise ValueError("Blocked non-public or off-domain URL")
-        with client.stream("GET", current, headers={"User-Agent": USER_AGENT},
-                           follow_redirects=False) as response:
+        target = httpx.URL(current)
+        pinned_ip = _resolve_public_ip(target.host)
+        if not pinned_ip:
+            raise ValueError("Blocked non-public destination")
+        # Pin the validated IP for this connection while keeping TLS SNI and Host bound to target.host.
+        with client.stream(
+            "GET",
+            target.copy_with(host=pinned_ip),
+            headers={"Host": target.host, "User-Agent": USER_AGENT, "Accept": "text/html"},
+            extensions={"sni_hostname": target.host},
+            follow_redirects=False,
+        ) as response:
             if response.status_code in (301, 302, 303, 307, 308):
                 location = response.headers.get("location")
                 if not location:

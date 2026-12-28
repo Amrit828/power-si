@@ -67,11 +67,16 @@ def test_multi_turn_chat_followups_persistence_and_clear(tmp_path, monkeypatch):
             app.dependency_overrides[get_interpreter] = lambda: GeminiInterpreter(provider, "")
             try:
                 t1 = client.post("/api/analyze", json={"question": "Can I give 10% off to 10 users?"}).json()
-                t2 = client.post("/api/analyze", json={"question": "What about 20 users?"}).json()
-                t3 = client.post("/api/analyze", json={"question": "Make it annual"}).json()
+                tid = t1["thread_id"]
+                t2 = client.post("/api/analyze", json={"question": "What about 20 users?", "thread_id": tid}).json()
+                t3 = client.post("/api/analyze", json={"question": "Make it annual", "thread_id": tid}).json()
+                # Start a completely separate saved chat thread.
+                other = client.post("/api/analyze", json={"question": "Forecast MRR for the next 3 months."}).json()
+                other_tid = other["thread_id"]
             finally:
                 del app.dependency_overrides[get_interpreter]
 
+        assert tid != other_tid
         # Turn 1: 10 users * $50 * 10% = $50/mo cost -> $38,590 MRR.
         assert "$50/month" in t1["answer"] and "$38,590" in t1["answer"]
         # Turn 2: follows up on Turn 1 -> 20 users * $50 * 10% = $100/mo cost -> $38,540 MRR.
@@ -79,8 +84,26 @@ def test_multi_turn_chat_followups_persistence_and_clear(tmp_path, monkeypatch):
         # Turn 3: follows up on Turn 2 -> annual offer for 20 users at 10% off!
         assert "annual offer" in t3["answer"].lower() and "20 users" in t3["answer"]
 
-        history = client.get("/api/chat").json()["turns"]
-        assert len(history) == 3
+        threads = client.get("/api/chats").json()["threads"]
+        assert len(threads) == 2
+        counts = {t["id"]: t["message_count"] for t in threads}
+        assert counts[tid] == 3
+        assert counts[other_tid] == 1
 
-        assert client.delete("/api/chat").status_code == 200
-        assert client.get("/api/chat").json()["turns"] == []
+        # Loading each thread returns only its own turns.
+        assert len(client.get(f"/api/chats/{tid}").json()["turns"]) == 3
+        assert len(client.get(f"/api/chats/{other_tid}").json()["turns"]) == 1
+
+        # Deleting one thread preserves the other.
+        assert client.delete(f"/api/chats/{tid}").status_code == 200
+        remaining = client.get("/api/chats").json()["threads"]
+        assert [t["id"] for t in remaining] == [other_tid]
+
+        # Isolation: another company cannot read or delete the first company's thread.
+        client.post("/api/logout")
+        assert client.post("/api/register", json={
+            "email": "other@example.org", "password": "test-only-passphrase", "company": "OtherCo",
+            "product": "CRM", "audience": "Teams", "monthly_cents": 3000,
+        }).status_code == 200
+        assert client.get(f"/api/chats/{other_tid}").status_code == 404
+        assert client.delete(f"/api/chats/{other_tid}").status_code == 404

@@ -39,9 +39,13 @@
   <main class="wrap">
     <div class="title"><h1 class="ts-title">Revenue workspace</h1></div>
     <section class="prompt" aria-labelledby="ask-title">
-      <div class="row">
+      <div class="row chat-bar">
         <h2 id="ask-title"><label for="question">Ask your workspace</label></h2>
-        <button id="new-chat" type="button" hidden>New chat</button>
+        <div class="chat-controls">
+          <select id="chat-select" aria-label="Saved chats" hidden></select>
+          <button id="new-chat" type="button" hidden>+ New chat</button>
+          <button id="delete-chat" type="button" hidden>Delete</button>
+        </div>
       </div>
       <form id="ask">
         <span class="spark" aria-hidden="true">✦</span>

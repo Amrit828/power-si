@@ -15,7 +15,8 @@ class StateManager:
         self._ensure_tables()
 
     def _conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        conn = sqlite3.connect(self.db_path, timeout=15, check_same_thread=False)
+        conn.execute("PRAGMA busy_timeout=15000;")
         conn.row_factory = sqlite3.Row
         return conn
 

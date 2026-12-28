@@ -42,6 +42,7 @@ class AnalysisQuestion(BaseModel):
     mode: Literal["historical", "scenario"] | None = None
     benchmark: str | None = None
     previous_question: Annotated[str, StringConstraints(max_length=2000)] | None = None
+    thread_id: Annotated[str, StringConstraints(max_length=64)] | None = None
 
 
 class HistoricalChart(BaseModel):

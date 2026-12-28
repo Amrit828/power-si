@@ -96,13 +96,16 @@ def connect(path: Path) -> sqlite3.Connection:
 def refresh(path: Path = DATABASE, keys=None) -> dict:
     failures = {}
     path.parent.mkdir(exist_ok=True)
-    with closing(connect(path)) as db, httpx.Client(timeout=12) as client:
+    with closing(connect(path)) as db, httpx.Client(timeout=12, follow_redirects=False,
+                                                     headers={"User-Agent": "PowerSI-Radar/1.0"}) as client:
         for key, source in SOURCES.items():
             if keys is not None and key not in keys:
                 continue
             try:
                 response = client.get(source.url)
                 response.raise_for_status()
+                if len(response.content) > 5_000_000:
+                    raise ValueError("Pricing page exceeds 5 MB limit")
                 cents, evidence = extract(source, response.text)
             except (httpx.HTTPError, ValueError) as exc:
                 failures[key] = str(exc)
