@@ -1,0 +1,85 @@
+/** Use the disposable offline server only. */
+import {chromium} from 'playwright-core';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+const base='http://127.0.0.1:18766';
+const browser=await chromium.launch({channel:'chrome',headless:true});
+const page=await browser.newPage();
+page.setDefaultTimeout(7000);
+const errors=[];
+page.on('pageerror',e=>errors.push(e.message));
+const file=(name,data)=>({name,mimeType:'text/csv',buffer:Buffer.from(data)});
+async function inspect(name){
+  for(const width of [1360,390,340]){
+    await page.setViewportSize({width,height:930});
+    await page.screenshot({path:'private/csv-'+name+'-'+width+'.png',fullPage:true});
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+' overflows '+width);
+  }
+}
+try{
+  const health=await (await page.request.get(base+'/health')).json();
+  assert(health.db_path.includes('ui-check-'));
+  await page.goto(base+'/');
+  await page.locator('#inputs').waitFor();
+  assert(await page.locator('#story').isHidden());
+  await inspect('start');
+  await page.click('#sample');
+  await page.locator('#balance').filter({hasText:'12.0%'}).waitFor();
+  await page.selectOption('#period','2026-03-31');
+  await page.getByText('Your customer base grew').waitFor();
+  await page.click('#largest');
+  await page.locator('#balance').filter({hasText:'12.0%'}).waitFor();
+  await page.reload();
+  await page.fill('#name','Roadrunner');
+  await page.fill('#description','Dispatch software for local vendors');
+  await page.setInputFiles('#customers',file('revenue.csv','month,mrr_usd\n2026-01,24\n2026-02,20'));
+  await page.locator('#preview.error').waitFor();
+  assert(await page.locator('#submit').isDisabled());
+  await page.setInputFiles('#customers',file('history.csv','month,active_customers\n2026-01,245\n2026-02,250\n2026-03,220'));
+  await page.setInputFiles('#review-file',file('reviews.csv','date,stars,body\n2026-02-03,1,Too expensive\n2026-03-05,1,Crashes every day\n2026-03-19,2,Slow loading'));
+  await page.locator('#preview').filter({hasText:'2 of 3 reviews'}).waitFor();
+  await inspect('preview');
+  await page.click('#submit');
+  await page.locator('#summary').filter({hasText:'2 mentioned reliability'}).waitFor();
+  assert.match(await page.locator('#balance').innerText(),/12.0%/);
+  assert.equal(await page.locator('#company').innerText(),'Roadrunner');
+  await inspect('analysis');
+  await page.selectOption('#period','2026-02-28');
+  await page.locator('#summary').filter({hasText:'pricing'}).waitFor();
+  await page.reload();
+  await page.locator('#summary').filter({hasText:'reliability'}).waitFor();
+  await page.click('#upload-reviews');
+  await page.setInputFiles('#review-file',file('new.csv','review,rating\nToo expensive,1'));
+  await page.locator('#preview').filter({hasText:'undated'}).waitFor();
+  await page.click('#submit');
+  await page.locator('#summary').filter({hasText:'pricing'}).waitFor();
+  await page.click('#simulate');
+  await page.locator('#origin').filter({hasText:'Simulated'}).waitFor();
+  await page.click('#restore');
+  await page.locator('#origin').filter({hasText:'Review CSV'}).waitFor();
+  await page.click('a[href="/desk"]');
+  await page.click('#register');
+  await page.fill('#auth [name=email]',randomUUID()+'@example.test');
+  await page.fill('#auth [name=password]',randomUUID());
+  await page.click('#auth-form button');
+  await page.getByText('Sign out',{exact:true}).waitFor();
+  assert(await page.locator('#refresh-prices').isHidden());
+  assert.equal((await page.request.post(base+'/api/competitors/refresh')).status(),422);
+  assert.equal((await page.request.post(base+'/api/competitors/fetch')).status(),422);
+  assert((await page.request.post(base+'/api/evidence/reviews',{data:{name:'ratings.csv',csv:'date,stars,body\n2026-03-12,1,Support never replied.'}})).ok());
+  await page.click('#analytics-links a[href="/"]');
+  await page.locator('#inputs').waitFor();
+  assert.equal(await page.locator('#company').innerText(),'Power SI');
+  await page.setInputFiles('#customers',file('counts.csv','month,customers\n2026-02,100\n2026-03,94'));
+  await page.locator('#preview').filter({hasText:'94 on 2026-03-31'}).waitFor();
+  await page.click('#submit');
+  await page.locator('#summary').filter({hasText:'support'}).waitFor();
+  await page.click('a[href="/desk"]');
+  await page.getByText('Sign out',{exact:true}).click();
+  await page.getByText('Sign in',{exact:true}).waitFor();
+  await page.click('#analytics-links a[href="/"]');
+  await page.locator('#summary').filter({hasText:'pricing'}).waitFor();
+  assert.equal(await page.locator('#company').innerText(),'Roadrunner');
+  assert.deepEqual(errors,[]);
+  console.log('CSV onboarding, previews, review windows, replacement, sample isolation and responsive checks passed.');
+}finally{console.log(await page.locator('#status,#preview').allTextContents(),errors);await browser.close()}

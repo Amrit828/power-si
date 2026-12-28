@@ -1,8 +1,10 @@
 """Fixed-source USD price observations. Run python -m app.radar to refresh."""
 import json
+import os
 import re
 import sqlite3
 from contextlib import closing
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -11,9 +13,11 @@ from pathlib import Path
 
 import httpx
 
-DATA = Path(__file__).resolve().parents[1] / "data"
+SEED = Path(__file__).resolve().parents[1] / "data" / "baseline.json"
+DATA = Path(os.environ.get("ANALYTICS_DATA_DIR", SEED.parent))
 DATABASE = DATA / "prices.sqlite3"
-SEED = DATA / "baseline.json"
+# The integrated workspace selects feed-only or page mode per request.
+page_checks = ContextVar("page_checks", default=True)
 
 
 @dataclass(frozen=True)
