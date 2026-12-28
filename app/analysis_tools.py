@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import re
 from decimal import Decimal
+from statistics import median
 
 from app.accounts import tracked
 from app.evidence import chart, price_trace, tool
@@ -178,8 +179,8 @@ def _match_competitors(entries: list[dict], requested: list[str] | None, questio
 
 def run_competitor_analysis(ctx: dict, profile: dict, *, interpreter=None,
                             requested: list[str] | None = None, question: str = "",
-                            auto_fetch: bool = True) -> dict:
-    """Pull verified online pricing for up to 4-5 competitors and compare vs. listed plan."""
+                            auto_fetch: bool = True, recommend_discounts: bool = False) -> dict:
+    """Pull verified online pricing for competitors, analyze positioning, and optionally suggest targeted discounts."""
     entries = list(ctx["competitors"])
     trace = []
     # Automatically pull online data for unpriced tracked competitors (up to MAX_AUTO_COMPETITORS).
@@ -201,54 +202,79 @@ def run_competitor_analysis(ctx: dict, profile: dict, *, interpreter=None,
                 entries = tracked(profile)
                 ctx["competitors"] = entries
 
-    selected = _match_competitors(entries, requested, question)
+    selected = _match_competitors(entries, requested, question) if requested or named_prices(question, entries) else entries
     if not selected:
         return {
             "facts": ["No tracked competitors matched your request. Use Scan for competitors to discover candidates."],
-            "competitors": [], "charts": {}, "assumptions": [], "trace": trace,
+            "competitors": [], "charts": {}, "assumptions": [], "trace": trace, "recommendations": [],
         }
 
     latest_mrr = ctx["revenue"]["latest"]["mrr_cents"] if ctx["revenue"]["count"] else 0
     listed_cents = ctx["listed_price_cents"]
-    facts = [f"Your workspace's listed plan is {usd(listed_cents)}/month."]
+    facts: list[str] = [f"Your workspace's listed plan is {usd(listed_cents)}/month."]
     assumptions = ["Competitor plans differ in features and packaging; direct price gaps should be weighed against scope."]
     priced_points = [{"label": "Our listed plan", "value": listed_cents}]
-    priced_entries = []
+    paid_fixed: list[dict] = []
+    free_tiers: list[dict] = []
+    comp_facts: list[str] = []
 
     for entry in selected:
         if "cents" in entry:
-            priced_entries.append(entry)
+            if entry["cents"] > 0:
+                paid_fixed.append(entry)
+            else:
+                free_tiers.append(entry)
             origin = ("user-reported" if entry.get("verification") == "user reported"
                       else "verified web source" if entry.get("verification") == "verified web source"
                       else "official pricing page")
             plan_label = entry.get("plan") or "Listed plan"
-            facts.append(f"{entry['name']} ({plan_label}): {usd(entry['cents'])}/month ({origin}, {entry['observed_at'][:10]}).")
+            comp_facts.append(f"{entry['name']} ({plan_label}): {usd(entry['cents'])}/month ({origin}, {entry['observed_at'][:10]}).")
             priced_points.append({"label": f"{entry['name']} · {plan_label}", "value": entry["cents"]})
             if entry.get("previous") and entry["previous"].get("cents") is not None and re.search(
                     r"change|cut|increase|previous|before|history", question, re.I):
                 prev = entry["previous"]
-                facts.append(f"Prior captured price for {entry['name']} was {usd(prev['cents'])}/month on {prev['observed_at'][:10]}.")
+                comp_facts.append(f"Prior captured price for {entry['name']} was {usd(prev['cents'])}/month on {prev['observed_at'][:10]}.")
             trace.extend(price_trace([entry]))
         elif entry.get("pricing_model") == "usage_based":
             implied = compute_implied_cost(entry, latest_mrr) if latest_mrr else None
             detail = entry.get("plan") or entry.get("summary") or "Usage-based pricing"
             if implied is not None:
-                facts.append(f"{entry['name']}: {detail} — equivalent to ~{usd(implied)}/month at your current {usd(latest_mrr)} MRR.")
+                comp_facts.append(f"{entry['name']}: {detail} — equivalent to ~{usd(implied)}/month at your current {usd(latest_mrr)} MRR.")
                 priced_points.append({"label": f"{entry['name']} (implied at MRR)", "value": implied})
                 assumptions.append(f"{entry['name']} equivalent cost assumes your full {usd(latest_mrr)} MRR counts toward its usage fee.")
             else:
-                facts.append(f"{entry['name']}: {detail} (official pricing page, {entry['observed_at'][:10]}).")
+                comp_facts.append(f"{entry['name']}: {detail} (official pricing page, {entry['observed_at'][:10]}).")
             trace.extend(price_trace([entry]))
         elif entry.get("pricing_model") in ("custom_quote", "performance_based"):
             label = entry["pricing_model"].replace("_", " ")
             detail = entry.get("plan") or entry.get("summary") or label
-            facts.append(f"{entry['name']}: {detail} ({label}, checked {entry['observed_at'][:10]}).")
+            comp_facts.append(f"{entry['name']}: {detail} ({label}, checked {entry['observed_at'][:10]}).")
             trace.extend(price_trace([entry]))
         else:
-            facts.append(f"{entry['name']} is tracked, but no public pricing could be fetched automatically (blocked or unparseable).")
+            comp_facts.append(f"{entry['name']} is tracked, but no public pricing could be fetched automatically (blocked or unparseable).")
             trace.append(tool("Competitor directory", entry.get("citation", entry["url"])))
 
-    charts = {}
+    # Add computed positioning statistics for paid fixed-price competitors.
+    if paid_fixed and listed_cents > 0:
+        paid_vals = sorted(e["cents"] for e in paid_fixed)
+        min_e = min(paid_fixed, key=lambda e: e["cents"])
+        max_e = max(paid_fixed, key=lambda e: e["cents"])
+        med_cents = rounded_cents(Decimal(str(median(paid_vals))))
+        above_us = [e for e in paid_fixed if e["cents"] > listed_cents]
+        below_us = [e for e in paid_fixed if e["cents"] < listed_cents]
+        pos_parts = [f"Paid fixed-price range: {usd(min_e['cents'])}–{usd(max_e['cents'])}/month (median {usd(med_cents)}/month)."]
+        if below_us:
+            nearest = max(below_us, key=lambda e: e["cents"])
+            diff = listed_cents - nearest["cents"]
+            pos_parts.append(f"You are {usd(diff)}/month above {nearest['name']} ({usd(nearest['cents'])}/month).")
+        if above_us:
+            cheapest_above = min(above_us, key=lambda e: e["cents"])
+            pct_below = round(100 * (cheapest_above["cents"] - listed_cents) / cheapest_above["cents"])
+            pos_parts.append(f"You are {pct_below}% cheaper than {cheapest_above['name']} ({usd(cheapest_above['cents'])}/month).")
+        facts.append(" ".join(pos_parts))
+    facts.extend(comp_facts)
+
+    charts: dict = {}
     if len(priced_points) > 1:
         charts["competitor_prices"] = {
             "id": "competitor_prices",
@@ -260,8 +286,75 @@ def run_competitor_analysis(ctx: dict, profile: dict, *, interpreter=None,
             "points": priced_points,
         }
 
+    recommendations: list[str] = []
+    if recommend_discounts and listed_cents > 0:
+        est_users = ctx["implied_customers"] or 1
+        cohort = max(1, ctx["reviews"]["latest"]["negative"]) if ctx["reviews"]["latest"] else min(10, est_users)
+        cohort_label = f"{cohort} at-risk/negative-review users" if ctx["reviews"]["latest"] else f"{cohort} targeted users"
+        blanket_10_cost = rounded_cents(Decimal(latest_mrr) * Decimal("0.10")) if latest_mrr else rounded_cents(Decimal(est_users * listed_cents) * Decimal("0.10"))
+
+        below_us = [e for e in paid_fixed if e["cents"] < listed_cents]
+        if below_us:
+            nearest = max(below_us, key=lambda e: e["cents"])
+            gap = listed_cents - nearest["cents"]
+            pct = float(round(Decimal(gap * 100) / listed_cents, 1))
+            cohort_cost = gap * cohort
+            recommendations.append(
+                f"Option 1 — Price-match {nearest['name']} ({pct:g}% off → {usd(nearest['cents'])}/mo): "
+                f"offer only to price-objecting prospects or renewals. Cost: {usd(gap)}/user/mo "
+                f"({usd(cohort_cost)}/mo for {cohort_label}, vs {usd(blanket_10_cost)}/mo for a blanket 10% cut)."
+            )
+
+        save_per_user = rounded_cents(Decimal(listed_cents) * Decimal("0.10"))
+        save_price = listed_cents - save_per_user
+        save_cohort_cost = save_per_user * cohort
+        churn_risk = listed_cents * cohort
+        be_users = math.ceil(save_cohort_cost / listed_cents) if listed_cents else cohort
+        recommendations.append(
+            f"Option 2 — Targeted 10% retention save (→ {usd(save_price)}/mo, 3–6 months): "
+            f"limit to {cohort_label} instead of a blanket discount. Cost: {usd(save_cohort_cost)}/mo "
+            f"(vs {usd(churn_risk)}/mo churn risk and {usd(blanket_10_cost)}/mo for a blanket 10% cut). "
+            f"Break-even: retain at least {be_users} of {cohort} user(s)."
+        )
+
+        annual_eff = rounded_cents(Decimal(listed_cents) * Decimal("0.85"))
+        annual_upfront = annual_eff * 12
+        recommendations.append(
+            f"Option 3 — Annual prepay incentive (15% off → {usd(annual_eff)}/mo effective, {usd(annual_upfront)} upfront/year): "
+            "locks in retention and pulls 12 months of cash forward without cutting monthly list prices."
+        )
+
+        if free_tiers:
+            names = ", ".join(e["name"] for e in free_tiers)
+            recommendations.append(
+                f"Free-tier note ({names}): do not discount existing paid plans to $0; "
+                "use a limited starter/trial tier strictly for micro-team acquisition."
+            )
+
+        recommendations.extend(_review_topic_warning(ctx, discount_requested=True))
+        assumptions.append(
+            f"Targeted discount costs assume your listed {usd(listed_cents)}/month plan price and a {cohort}-user cohort "
+            "(no per-account billing tiers uploaded)."
+        )
+
+        if latest_mrr:
+            charts["discount_options"] = {
+                "id": "discount_options",
+                "label": f"Monthly MRR: targeted vs. blanket discount ({cohort} users)",
+                "unit": "usd_cents",
+                "kind": "delta_bar",
+                "baseline_cents": latest_mrr,
+                "points": [
+                    {"label": "Current MRR", "value": latest_mrr, "delta": 0},
+                    {"label": f"Targeted 10% ({cohort} users)", "value": max(0, latest_mrr - save_cohort_cost), "delta": -save_cohort_cost},
+                    {"label": f"All {cohort} churn", "value": max(0, latest_mrr - churn_risk), "delta": -churn_risk},
+                    {"label": "Blanket 10% (everyone)", "value": max(0, latest_mrr - blanket_10_cost), "delta": -blanket_10_cost},
+                ],
+            }
+
     return {
         "facts": facts,
+        "recommendations": recommendations,
         "competitors": selected,
         "charts": charts,
         "assumptions": assumptions,

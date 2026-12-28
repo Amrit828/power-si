@@ -228,3 +228,46 @@ def test_yearless_month_and_grounded_numbers():
     assert assistant_analysis.resolve_month("Why December?", "2025-12", "2025-12", records) == ("2026-12", "2026-12")
     assert assistant_analysis.grounded_numbers("MRR fell to $4,500.", ["MRR was $4,500."])
     assert not assistant_analysis.grounded_numbers("MRR was $9,000.", ["MRR was $4,500."])
+
+
+def test_competitor_discount_advice_never_invents_blanket_cut(tmp_path, monkeypatch):
+    """Asking for target discount advice produces positioning stats + targeted options, never a blanket cut."""
+    monkeypatch.setattr(accounts, "DB", tmp_path / "workspace.sqlite3")
+    monkeypatch.setattr(radar, "DATABASE", tmp_path / "prices.sqlite3")
+    monkeypatch.setattr(analysis_tools, "refresh_discovered", lambda entries, interpreter=None: {"updated": 0, "failed": [], "models": {}})
+
+    class HallucinatingPlanner:
+        model = "test"
+        attempts = []
+
+        def structured(self, instruction, question, schema):
+            if schema is assistant_analysis.ToolPlan:
+                # Even if an LLM erroneously emits cohort_adjustment(discount_percent=10), guard converts it.
+                return schema(calls=[{"name": "cohort_adjustment", "discount_percent": 10}])
+            return schema(answer="\n".join("- " + f for f in json.loads(question)["verified_facts"]))
+
+    with TestClient(app) as client:
+        assert register(client, company="Power SI", monthly_cents=5000).status_code == 200
+        assert client.post("/api/evidence/revenue", json={
+            "name": "mrr.csv", "csv": "month,mrr_usd\n2026-11,43680\n2026-12,38640\n",
+        }).status_code == 200
+        assert client.post("/api/evidence/reviews", json={
+            "name": "reviews.csv",
+            "csv": "date,stars,body\n2026-12-01,1,exports crash\n2026-12-02,1,app is slow\n2026-12-03,2,too expensive\n",
+        }).status_code == 200
+        app.dependency_overrides[get_interpreter] = HallucinatingPlanner
+        try:
+            res = client.post("/api/analyze", json={
+                "question": "analyse my competitors and give me some target discount that i can employ",
+            }).json()
+        finally:
+            del app.dependency_overrides[get_interpreter]
+
+    assert "A blanket 10% monthly discount" not in res["answer"]
+    assert "Paid fixed-price range" in res["answer"]
+    assert "Price-match Baremetrics" in res["answer"]
+    assert "Targeted 10% retention save" in res["answer"]
+    assert "Annual prepay incentive" in res["answer"]
+    assert "reliability" in res["answer"]
+    assert "discount_options" in res["charts"]
+    assert any(s["title"] == "Targeted discount options" for s in res["sections"])
