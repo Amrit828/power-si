@@ -128,6 +128,9 @@ def market(path: Path = DATABASE) -> list[dict]:
                 result.append({
                     "name": source.name, "url": source.url, "plan": source.plan,
                     "scope": source.scope, "currency": "USD", "interval": "month",
+                    "pricing_model": "fixed_monthly",
+                    "verification": "verified official page",
+                    "source_kind": "official pricing page",
                     **dict(rows[0]), "previous": dict(rows[1]) if len(rows) > 1 else None,
                 })
     return result

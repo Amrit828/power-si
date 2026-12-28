@@ -11,11 +11,12 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from app.demo import ACCOUNTS, DEMO_INPUT, demo_context
 from app.accounts import active, router, tracked
+from app.assistant_analysis import router as analysis_router
 from app.diagnosis import investigate
 from app.evidence import (benchmark_rows, price_trace, pricing_report, route_question,
                           router as evidence_router, tool)
 from app.gemini import GeminiError, GeminiInterpreter, Interpretation, get_interpreter
-from app.radar import named_prices
+from app.radar import SOURCES, named_prices
 from app.scenarios import SimulationInput, SimulationResult, simulate
 
 app = FastAPI(title="SaaS What-If API", version="0.1.0")
@@ -23,6 +24,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.include_router(router)
 app.include_router(evidence_router)
+app.include_router(analysis_router)
 
 
 @app.exception_handler(RequestValidationError)
@@ -112,7 +114,8 @@ def get_subscriptions(profile=Depends(active)) -> dict:
 
 @app.get("/api/competitors")
 def competitors(profile=Depends(active)) -> list[dict]:
-    return tracked(profile)
+    return [{**entry, "refreshable": True, "curated": entry["source"] in SOURCES}
+            for entry in tracked(profile)]
 
 
 @app.post("/api/simulate")

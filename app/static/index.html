@@ -3,32 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Pricing simulator · Power SI</title>
+  <title>Revenue workspace · Power SI</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%2313273e'/><rect x='6' y='16' width='5' height='10' rx='1' fill='%23e8c97a'/><rect x='13.5' y='11' width='5' height='15' rx='1' fill='%23e8c97a'/><rect x='21' y='6' width='5' height='20' rx='1' fill='%23e8c97a'/></svg>">
   <link rel="stylesheet" href="/static/font.css">
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/dashboard.js" defer></script>
   <script src="/static/evidence.js" defer></script>
 </head>
 <body>
-  <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.6 2.6 0 1 1 4 2.2c-1 .6-1.5 1-1.5 2.3M12 17h.01"/></symbol>
-    <symbol id="down" viewBox="0 0 24 24"><path d="M5 5l14 14M7 19h12V7"/></symbol>
-    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
-    <symbol id="spark" viewBox="0 0 24 24"><path d="M10 3c1 7 2 8 9 9-7 1-8 2-9 9-1-7-2-8-9-9 7-1 8-2 9-9Z" fill="currentColor" stroke="none"/><path d="M19 2v6m-3-3h6"/></symbol>
-    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></symbol>
-    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
-    <symbol id="users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1c0-6 14-6 14 0v1m0-15a3.5 3.5 0 0 1 0 6m3 4q3 1 3 5"/></symbol>
-    <symbol id="time" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
-    <symbol id="hold" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/></symbol>
-    <symbol id="match" viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4"/></symbol>
-    <symbol id="annual" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4m8-4v4m-7 9 2 2 4-5"/></symbol>
-  </svg>
   <aside>
-    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Power SI</div>
-    <button id="history-button">Subscription history <span aria-hidden="true">↗</span></button>
-    <a class="shop" target="_blank" rel="noopener" href="http://127.0.0.1:8011/">Product reviews ↗</a>
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span><span id="brand-name">Power SI</span></div>
     <h2>Competitor radar</h2>
-    <p>Choose a USD benchmark or ask about competitor pricing.</p>
+    <p>Tracked companies and available public pricing evidence.</p>
     <div id="benchmarks"></div>
     <button id="refresh-prices" hidden>Refresh prices</button>
     <button id="scan" hidden>Scan for competitors</button>
@@ -36,10 +22,9 @@
   </aside>
   <header>
     <div class="wrap top">
-      <div><span id="company-name">Power SI</span> <span class="period">/ December 2026</span></div>
+      <strong id="company-name">Power SI</strong>
       <div class="right">
-        <span class="demo">Synthetic subscriptions</span>
-        <button id="help-button"><svg><use href="#help"/></svg>How it works</button>
+        <button id="help-button">How it works</button>
         <button id="account">Sign in</button>
         <button id="register" class="ts-button">Register</button>
         <button id="api-settings" hidden>API settings</button>
@@ -47,196 +32,95 @@
     </div>
   </header>
   <main class="wrap">
-    <div class="title">
-      <h1 class="ts-title">Revenue workspace</h1>
-    </div>
-    <div id="data-mode" class="modes" aria-label="Data mode">
-      <button id="tab-data" aria-pressed="false">My data</button>
-      <button id="tab-demo" aria-pressed="true">Demo</button>
-    </div>
+    <div class="title"><h1 class="ts-title">Revenue workspace</h1></div>
     <section class="prompt" aria-labelledby="ask-title">
-      <h2 id="ask-title"><label for="question">Ask Power SI</label></h2>
+      <h2 id="ask-title"><label for="question">Ask your workspace</label></h2>
       <form id="ask">
-        <svg class="spark" aria-hidden="true"><use href="#spark"/></svg>
-        <input id="question" required maxlength="2000" autocomplete="off" placeholder="What happened to MRR in December?">
-        <button class="ts-button" type="submit"><span>Ask</span><svg><use href="#arrow"/></svg></button>
+        <span class="spark" aria-hidden="true">✦</span>
+        <input id="question" required maxlength="2000" autocomplete="off" placeholder="What changed in revenue last month?">
+        <button class="ts-button" type="submit"><span>Ask</span></button>
       </form>
-      <div class="row" id="chosen-benchmark" hidden><span></span><button id="clear-benchmark">Clear benchmark</button></div>
       <div class="suggestions">
         <span>Try</span>
-        <button data-question="What happened to MRR in December?">December MRR</button>
-        <button id="example-scenario" data-question="What if 7 customers take the annual offer at 20% off?">Annual offer</button>
-        <button data-question="Compare our listed plan with competitor prices.">Compare competitor prices</button>
+        <button data-question="How has MRR changed and which months had unusual drops?">Trend &amp; anomalies</button>
+        <button data-question="Can I give 10% off to 10 users with negative reviews?">Targeted discount</button>
+        <button data-question="Compare our listed plan with competitor prices.">Competitor prices</button>
+        <button data-question="Forecast MRR for the next 3 months.">3-month forecast</button>
       </div>
       <p id="message" role="alert" hidden></p>
     </section>
-    <section id="real-workspace" hidden aria-labelledby="data-title">
-      <div class="row"><h2 id="data-title">Data sources</h2><button id="source-form-button" class="ts-button">Import data</button></div>
+    <section id="real-workspace" aria-labelledby="data-title">
+      <div class="row"><h2 id="data-title">Data sources</h2><button id="source-form-button" class="ts-button" hidden>Import data</button></div>
       <div id="data-sources" class="source-grid"></div>
       <p id="data-error" role="alert" hidden></p>
     </section>
-    <section id="data-result" class="panel answer-panel" hidden aria-labelledby="answer-title">
-        <h2 id="answer-title">What the data shows</h2>
-        <p id="data-answer"></p>
-        <div id="review-detail"></div>
-        <div id="competitor-evidence"></div>
-        <label id="chart-control">Chart <select id="data-chart-choice"></select></label>
-        <div id="data-chart"></div>
-        <p id="chart-basis"></p>
-        <details><summary>Sources and tools used</summary><ul id="used-sources"></ul><ol id="data-trace"></ol></details>
-    </section>
     <p id="provider-limit" role="status" hidden></p>
-    <div id="loading" role="status">Loading the pricing comparison…</div>
-    <button id="retry" hidden>Try again</button>
-    <div id="workspace" hidden>
-      <section class="events" aria-label="What changed">
-        <article class="panel" id="revenue">
-          <div>
-            <h2>Monthly recurring revenue</h2>
-            <div class="numbers"><strong></strong><span class="drop"><svg><use href="#down"/></svg><span></span></span></div>
-            <p class="previous"></p>
-            <p class="event-note"><svg><use href="#users"/></svg><span></span></p>
-          </div>
-          <div class="chart" aria-hidden="true">
-            <div class="bars"><i></i><i></i></div><div class="axis"><span>Before</span><span>Now</span></div>
-          </div>
-        </article>
-        <article class="panel" id="rival">
-          <div>
-            <h2>Fictional price cut</h2>
-            <div class="numbers"><strong></strong><span class="drop"><svg><use href="#down"/></svg><span></span></span></div>
-            <p class="previous"></p>
-            <p class="event-note"><svg><use href="#time"/></svg><span></span></p>
-          </div>
-          <div class="chart" aria-hidden="true">
-            <div class="bars"><i></i><i></i></div><div class="axis"><span>Before</span><span>Now</span></div>
-          </div>
-          <a id="source" target="_blank" rel="noopener" hidden>Pricing page ↗</a>
-        </article>
-      </section>
-      <details id="demo-controls"><summary>Demo cancellation assumptions</summary>
-        <label id="shock">Additional simulated cancellations
-          <input type="range" min="0" max="20" value="0" id="extra"><output id="impact"></output>
-        </label>
-      </details>
-      <section id="diagnosis" class="panel" hidden aria-live="polite">
-        <h2 id="loss"></h2><p id="explain-loss"></p>
-        <h3>Negative reviews</h3><div id="sentiment"></div>
-        <p id="topic"></p><h3>Suggested next step</h3><p id="advice"></p>
-        <p id="method"></p>
-        <div id="diagnosis-competitors"></div>
-        <details><summary>Sources and tools used</summary><ol id="diagnosis-trace"></ol></details>
-        <a class="shop" href="http://127.0.0.1:8011/" target="_blank" rel="noopener">Read or post reviews ↗</a>
-      </section>
-      <section id="results" aria-labelledby="results-title">
-        <div class="row">
-          <h2 id="results-title">Next month’s outlook</h2>
-          <button id="edit"><svg><use href="#sliders"/></svg>Edit assumptions</button>
-        </div>
-        <p id="simple-answer" class="answer-panel panel"></p>
-        <div class="row"><button id="suggest-chart">Choose a chart with AI</button><p id="plot-status" role="status"></p></div>
-        <div id="demo-chart" class="panel answer-panel" hidden></div>
-        <p id="applied" hidden></p>
-        <div class="panel comparison">
-          <table>
-            <thead>
-              <tr>
-                <td>Pricing option</td>
-                <th scope="col"><span class="option"><svg><use href="#hold"/></svg>Hold price</span><small id="hold-term"></small></th>
-                <th scope="col"><span class="option"><svg><use href="#match"/></svg>Match rival</span><small id="match-term"></small></th>
-                <th scope="col"><span class="option"><svg><use href="#annual"/></svg>Annual offer</span><small id="annual-term"></small></th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr id="mrr"><th scope="row">MRR<small>Monthly recurring revenue</small></th></tr>
-              <tr id="cash"><th scope="row">Cash collected<small>Includes annual prepayments</small></th></tr>
-              <tr id="customers"><th scope="row">Customers retained</th></tr>
-              <tr id="retention" hidden>
-                <th scope="row">At-risk customers kept</th>
-                <td id="held"></td><td id="matched"></td><td id="converted"></td>
-              </tr>
-            </tbody>
-          </table>
-          <div class="finding" role="status"><svg><use href="#spark"/></svg><span id="summary"></span></div>
-        </div>
-        <details><summary>Sources and tools used</summary><ol id="scenario-trace"></ol></details>
-      </section>
-    </div>
+    <section id="data-result" class="panel answer-panel" hidden aria-labelledby="answer-title">
+      <div class="row"><h2 id="answer-title">Workspace answer</h2><span id="question-kind" class="kind-pill" hidden></span></div>
+      <p id="data-answer" aria-live="polite"></p>
+      <div id="answer-assumptions" class="assumptions-box" hidden></div>
+      <div id="competitor-evidence"></div>
+      <label id="chart-control">Chart <select id="data-chart-choice"></select></label>
+      <div id="data-chart" hidden></div>
+      <p id="chart-basis"></p>
+      <details><summary>Sources and tools used</summary><ul id="used-sources"></ul><ol id="data-trace"></ol></details>
+    </section>
   </main>
   <dialog id="source-dialog" aria-labelledby="source-title">
-    <div class="row"><h2 id="source-title">Import data</h2><button aria-label="Close" data-close>Close</button></div>
+    <div class="row"><h2 id="source-title">Import data</h2><button data-close>Close</button></div>
     <form id="upload-source">
       <label>Dataset <select name="kind"><option value="revenue">Monthly revenue</option><option value="reviews">Customer reviews</option></select></label>
       <p id="source-format">CSV columns: month (YYYY-MM), mrr_usd.</p>
       <label>CSV file <input type="file" name="file" accept=".csv,text/csv"></label>
       <label id="review-feed" hidden>Public review URL
         <input type="url" name="link" placeholder="https://example.com/reviews">
-        <small>Use a CSV feed or a page with structured reviews. If the site blocks browser access, upload a CSV and keep the URL as its source.</small>
+        <small>Use a CSV feed or a page with structured reviews. If blocked, upload a CSV export.</small>
       </label>
       <p>Importing again replaces this dataset for your workspace.</p>
-      <button class="ts-button">Import</button>
-      <p id="upload-error" role="status"></p>
+      <button class="ts-button">Import</button><p id="upload-error" role="status"></p>
     </form>
   </dialog>
   <dialog id="keys-dialog" aria-labelledby="keys-title">
-    <div class="row"><h2 id="keys-title">API settings</h2><button aria-label="Close" data-close>Close</button></div>
+    <div class="row"><h2 id="keys-title">API settings</h2><button data-close>Close</button></div>
     <form id="keys-form" autocomplete="off">
-      <p>Keys apply to this sign-in for up to eight hours. They clear on sign-out or server restart.</p>
+      <p>Keys apply to this sign-in for up to eight hours and clear on sign-out or server restart.</p>
       <label>Gemini <small id="gemini-status"></small><input type="password" name="gemini" maxlength="500" autocomplete="off"></label>
       <label>OpenAI <small id="openai-status"></small><input type="password" name="openai" maxlength="500" autocomplete="off"></label>
       <button type="submit" class="ts-button">Save keys</button>
-      <button type="button" id="clear-keys">Clear session keys</button>
-      <p id="keys-result" role="status"></p>
+      <button type="button" id="clear-keys">Clear session keys</button><p id="keys-result" role="status"></p>
+    </form>
+  </dialog>
+  <dialog id="price-dialog" aria-labelledby="price-title">
+    <div class="row"><h2 id="price-title">Record competitor price</h2><button data-close>Close</button></div>
+    <form id="price-form">
+      <p id="price-company"></p>
+      <label>Plan name<input name="plan" required maxlength="100"></label>
+      <label>Monthly price in USD<input name="price" type="number" min="0" max="1000000" step="0.01" required></label>
+      <label>Official pricing page<input name="url" type="url" required></label>
+      <p>Manually recorded prices are labeled as user-reported.</p>
+      <button class="ts-button">Save price</button><p id="price-status" role="status"></p>
     </form>
   </dialog>
   <dialog id="auth" aria-labelledby="auth-title">
-    <div class="row"><h2 id="auth-title">Register your company</h2><button aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
+    <div class="row"><h2 id="auth-title">Register your company</h2><button data-close>Close</button></div>
     <form id="auth-form">
       <label>Email<input type="email" name="email" autocomplete="email" required></label>
       <label>Password · 10 characters minimum<input type="password" name="password" minlength="10" maxlength="200" required></label>
-      <fieldset id="profile">
+      <fieldset id="profile-fields">
         <label>Company name<input name="company" value="Power SI" required minlength="2" maxlength="80"></label>
         <label>What does your product do?<textarea name="product" required minlength="2" maxlength="220">Subscription analytics, competitive pricing and revenue forecasting</textarea></label>
         <label>Who pays for it?<input name="audience" value="SaaS founders and agencies" required minlength="2" maxlength="220"></label>
         <label>Monthly price in USD<input name="price" type="number" min="0.01" max="1000000" step="0.01" value="50" required></label>
-        <p>Start with Power SI or enter your company. We’ll match competitors to the product and audience, then simulate a year of subscriptions at your price.</p>
+        <p>We’ll match possible competitors to your product and audience.</p>
       </fieldset>
-      <button class="ts-button" type="submit">Create workspace</button>
-      <p id="auth-message" role="status"></p>
+      <button class="ts-button" type="submit">Create workspace</button><p id="auth-message" role="status"></p>
     </form>
-  </dialog>
-  <dialog id="history" aria-labelledby="history-title">
-    <div class="row"><h2 id="history-title">Power SI · 2026</h2><button aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
-    <p>Each row shows the month-end balance.</p>
-    <div class="ledger"><table>
-      <thead><tr><th>Month</th><th>New</th><th>Lost</th><th>Active</th><th>MRR</th></tr></thead>
-      <tbody id="monthly"></tbody>
-    </table></div>
-    <a href="/api/subscriptions" target="_blank" rel="noopener">View subscription records ↗</a>
   </dialog>
   <dialog id="explanation" aria-labelledby="about-title">
-    <div class="row"><h2 id="about-title">How it works</h2><button aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
-    <h3>What changed?</h3>
-    <p id="evidence"></p>
-    <p>The four benchmarks come from public pricing pages. Each plan covers different features. Selecting a benchmark tests its price with Power SI’s assumed retention. A free plan models charging $0 to the retained group.</p>
-    <h3>What can I ask?</h3>
-    <p>Ask about revenue, reviews, competitor pricing, or a hypothetical change. My data uses uploaded monthly revenue and reviews. Demo includes simulated subscriptions for retention and annual billing questions.</p>
-    <h3>Why does cash differ from MRR?</h3>
-    <p>An annual subscriber pays for 12 months upfront. The full payment goes into next month’s cash. One twelfth counts toward monthly recurring revenue (MRR).</p>
-    <p>This demo assumes full collection and no new customers. You can change the retention assumptions to test how sensitive the results are.</p>
-  </dialog>
-  <dialog id="editor" aria-labelledby="editor-title">
-    <div class="row"><h2 id="editor-title">Edit assumptions</h2><button aria-label="Close" data-close><svg><use href="#close"/></svg></button></div>
-    <p id="cohort"></p>
-    <form id="manual">
-      <label>Stay if we hold price<input name="hold_retained" type="number" min="0" required></label>
-      <label>Stay if we match the rival<input name="match_retained" type="number" min="0" required></label>
-      <label>Switch to annual billing<input name="annual_signups" type="number" min="0" required></label>
-      <label>Stay monthly with the annual offer<input name="annual_offer_monthly_retained" type="number" min="0" required></label>
-      <label>Annual discount (%)<input name="annual_discount_percent" type="number" min="0" max="100" required></label>
-      <p role="alert" id="manual-error" hidden></p>
-      <button type="submit" class="ts-button">Update comparison</button>
-    </form>
+    <div class="row"><h2 id="about-title">How it works</h2><button data-close>Close</button></div>
+    <p>Import monthly revenue or customer reviews, then ask questions in your own words. The assistant selects relevant evidence and charts. Calculations run in the application.</p>
+    <p>Competitor prices come from captured official pages when available. Other discovered companies are possible matches and may have no captured price. Timing and reviews alone cannot establish causation.</p>
+    <p>What-if calculations support explicit MRR changes, matching a tracked price, and annual discounts with an assumed adoption share. Pricing scenarios assume the listed price and a constant customer count.</p>
   </dialog>
 </body>
 </html>

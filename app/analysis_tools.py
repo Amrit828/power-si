@@ -1,0 +1,510 @@
+"""Composable, deterministic analysis tools grounded in workspace context."""
+from __future__ import annotations
+
+import math
+import re
+from decimal import Decimal
+
+from app.accounts import tracked
+from app.evidence import chart, price_trace, tool
+from app.forecasting import forecast_mrr
+from app.pricing_fetch import refresh_discovered
+from app.radar import SOURCES, named_prices
+from app.scenarios import rounded_cents
+from app.workspace_context import compute_implied_cost, compute_revenue_stats, usd
+
+MAX_AUTO_COMPETITORS = 5
+
+
+def _filter_range(rows: list[dict], start: str | None, end: str | None) -> list[dict]:
+    return [r for r in rows if (not start or r["month"] >= start) and (not end or r["month"] <= end)]
+
+
+def run_revenue_analysis(ctx: dict, *, start_month: str | None = None, end_month: str | None = None,
+                         include_anomalies: bool = False, forecast_months: int = 0) -> dict:
+    all_rows = ctx["revenue"]["rows"]
+    if not all_rows:
+        return {"facts": ["No monthly revenue CSV is imported in this workspace."],
+                "charts": {}, "assumptions": [], "trace": []}
+    rows = _filter_range(all_rows, start_month, end_month)
+    # Include the preceding month when looking at a single month so we can compute the MoM delta.
+    if start_month and start_month == end_month and len(rows) == 1:
+        prior = [r for r in all_rows if r["month"] < start_month]
+        if prior:
+            rows = prior[-1:] + rows
+    if not rows:
+        return {"facts": [f"No revenue observations cover {start_month or ''} to {end_month or ''}."],
+                "charts": {}, "assumptions": [], "trace": []}
+    stats = compute_revenue_stats(rows)
+    facts: list[str] = []
+    charts: dict = {}
+    assumptions: list[str] = []
+    trace = [tool("Revenue analyzer", f"Analyzed {stats['count']} monthly observations.")]
+
+    first, last = stats["first"], stats["latest"]
+    facts.append(f"MRR was {usd(last['mrr_cents'])} in {last['month']} (ARR run rate {usd(stats['arr_cents'])}).")
+    if stats["previous"]:
+        prev = stats["previous"]
+        delta = last["mrr_cents"] - prev["mrr_cents"]
+        pct = f" ({abs(delta) / prev['mrr_cents'] * 100:.2f}%)" if prev["mrr_cents"] else ""
+        word = "fell" if delta < 0 else "rose" if delta > 0 else "stayed flat"
+        facts.append(f"From {prev['month']} to {last['month']}, MRR {word}" + (f" by {usd(abs(delta))}{pct}." if delta else "."))
+    if stats["count"] >= 3:
+        net = last["mrr_cents"] - first["mrr_cents"]
+        pct = f" ({abs(net) / first['mrr_cents'] * 100:.2f}%)" if first["mrr_cents"] else ""
+        word = "grew" if net > 0 else "declined" if net < 0 else "was flat"
+        facts.append(f"Across {first['month']} to {last['month']}, MRR {word}" + (f" by {usd(abs(net))}{pct}" if net else "") +
+                     f", averaging {usd(stats['average_cents'])}/month (peak {usd(stats['peak']['mrr_cents'])} in {stats['peak']['month']}, "
+                     f"low {usd(stats['trough']['mrr_cents'])} in {stats['trough']['month']}).")
+    if include_anomalies and stats["anomalies"]:
+        notable = sorted(stats["anomalies"], key=lambda d: d["delta_cents"])[:3]
+        parts = [f"{d['to']} ({usd(d['delta_cents'])}, {d['delta_percent']:+g}%)" if d["delta_percent"] is not None
+                 else f"{d['to']} ({usd(d['delta_cents'])})" for d in notable]
+        facts.append("Notable drops or unusual monthly swings: " + ", ".join(parts) + ".")
+    elif include_anomalies and stats["count"] >= 3:
+        facts.append("No negative monthly drops or unusual swings were detected in this range.")
+
+    anomaly_months = {d["to"]: d["delta_cents"] for d in stats["anomalies"]} if include_anomalies or stats["anomalies"] else {}
+    charts["mrr_history"] = {
+        "id": "mrr_history",
+        "label": "Monthly recurring revenue & drop anomalies",
+        "unit": "usd_cents",
+        "kind": "line_anomaly",
+        "points": [
+            {
+                "label": r["month"],
+                "value": r["mrr_cents"],
+                "anomaly": r["month"] in anomaly_months and anomaly_months[r["month"]] < 0,
+                "delta": anomaly_months.get(r["month"]),
+            }
+            for r in rows
+        ],
+    }
+
+    if forecast_months > 0:
+        fc = forecast_mrr(all_rows, review_periods=ctx["reviews"]["periods"], horizon=forecast_months)
+        if fc:
+            end_pt = fc["points"][-1]
+            mae_parts = [f"{k}: {usd(v)}" for k, v in fc["backtest_mae_cents"].items() if v is not None]
+            mae_note = f" Backtest MAE — {', '.join(mae_parts)}." if mae_parts else ""
+            facts.append(
+                f"Winning forecast model: {fc['method']} ({len(fc['points'])} months ahead, {end_pt['month']}): "
+                f"P50 {usd(end_pt['p50_cents'])} (P10 {usd(end_pt['p10_cents'])} to P90 {usd(end_pt['p90_cents'])}, "
+                f"avg change {usd(fc['monthly_slope_cents'])}/mo).{mae_note}"
+            )
+            xgb_note = {
+                "active": "XGBoost quantile model trained & compared via walk-forward validation.",
+                "needs_24_months": f"Only {len(all_rows)} months uploaded; XGBoost quantile mode unlocks at 24+ months.",
+                "install_xgboost": "Install optional `xgboost` package to compare quantile boosted trees against statistical baselines.",
+            }[fc["xgb_status"]]
+            assumptions.append(f"Selected {fc['method']} by lowest rolling-origin MAE. {xgb_note}")
+            charts["mrr_forecast"] = {
+                "id": "mrr_forecast",
+                "label": f"MRR forecast ({fc['method']} · P10–P90 band)",
+                "unit": "usd_cents",
+                "kind": "forecast_band",
+                "observed": [{"label": r["month"], "value": r["mrr_cents"]} for r in all_rows[-8:]],
+                "forecast": [
+                    {"label": p["month"], "p10": p["p10_cents"], "p50": p["p50_cents"], "p90": p["p90_cents"]}
+                    for p in fc["points"]
+                ],
+                "points": [{"label": r["month"], "value": r["mrr_cents"]} for r in all_rows[-6:]] +
+                          [{"label": p["month"] + " (P50)", "value": p["p50_cents"]} for p in fc["points"]],
+            }
+            trace.append(tool("Walk-forward forecaster", f"Winner: {fc['method']} · {xgb_note}"))
+        else:
+            facts.append("At least 3 monthly revenue rows are required to compute a baseline forecast.")
+
+    return {"facts": facts, "charts": charts, "assumptions": assumptions, "trace": trace}
+
+
+def run_review_analysis(ctx: dict, *, start_month: str | None = None, end_month: str | None = None) -> dict:
+    all_periods = ctx["reviews"]["periods"]
+    if not all_periods:
+        return {"facts": ["No customer reviews CSV is imported in this workspace."],
+                "charts": {}, "assumptions": [], "trace": []}
+    periods = _filter_range(all_periods, start_month, end_month)
+    if not periods:
+        return {"facts": [f"No uploaded reviews cover {start_month or ''} to {end_month or ''}."],
+                "charts": {}, "assumptions": [], "trace": []}
+    last = periods[-1]
+    facts = [
+        f"In {last['month']}, {last['negative']} of {last['total']} reviews were classified negative ({last['negative_percent']:g}%)."
+    ]
+    if len(periods) > 1:
+        first = periods[0]
+        facts.append(f"Earlier in {first['month']}, {first['negative']} of {first['total']} reviews were negative ({first['negative_percent']:g}%).")
+    if last["topics"]:
+        ranked = sorted(last["topics"].items(), key=lambda pair: pair[1], reverse=True)
+        breakdown = ", ".join(f"{name} ({count})" for name, count in ranked)
+        facts.append(f"Negative review themes in {last['month']}: {breakdown}.")
+    facts.append(f"Across all imported reviews, {ctx['reviews']['negative']} of {ctx['reviews']['total']} were negative.")
+    charts = {
+        "review_sentiment": chart("review_sentiment", periods,
+                                  "Share of reviews classified negative", "percent", "negative_percent"),
+    }
+    topic_totals: dict[str, int] = {}
+    for p in periods:
+        for t, c in p["topics"].items():
+            topic_totals[t] = topic_totals.get(t, 0) + c
+    if topic_totals:
+        ranked_topics = sorted(topic_totals.items(), key=lambda pair: pair[1], reverse=True)
+        charts["review_topics"] = {
+            "id": "review_topics",
+            "label": "Negative review breakdown by theme",
+            "unit": "count",
+            "kind": "topic_bars",
+            "points": [{"label": name.title(), "value": count} for name, count in ranked_topics],
+        }
+    return {
+        "facts": facts,
+        "charts": charts,
+        "assumptions": ["Review sentiment and topics are classified by star ratings and keywords (no raw review text sent to models)."],
+        "trace": [tool("Review sentiment", f"Aggregated {len(periods)} month(s) of classified reviews.")],
+    }
+
+
+def _match_competitors(entries: list[dict], requested: list[str] | None, question: str) -> list[dict]:
+    if requested:
+        keys = {name.casefold().strip() for name in requested if name.strip()}
+        matched = [e for e in entries if e["name"].casefold() in keys or e["source"].casefold() in keys
+                   or any(k in e["name"].casefold() or k in e["source"].casefold() for k in keys)]
+        return matched
+    named = named_prices(question, entries)
+    if named:
+        return named
+    return entries[:MAX_AUTO_COMPETITORS]
+
+
+def run_competitor_analysis(ctx: dict, profile: dict, *, interpreter=None,
+                            requested: list[str] | None = None, question: str = "",
+                            auto_fetch: bool = True) -> dict:
+    """Pull verified online pricing for up to 4-5 competitors and compare vs. listed plan."""
+    entries = list(ctx["competitors"])
+    trace = []
+    # Automatically pull online data for unpriced tracked competitors (up to MAX_AUTO_COMPETITORS).
+    if auto_fetch and entries:
+        missing = [
+            e for e in entries[:MAX_AUTO_COMPETITORS]
+            if e["source"] not in SOURCES
+            and "cents" not in e
+            and e.get("pricing_model") not in ("usage_based", "custom_quote", "performance_based")
+        ]
+        if missing:
+            fetched = refresh_discovered(missing, interpreter=interpreter)
+            trace.append(tool(
+                "Auto online pricing radar",
+                f"Checked {len(missing)} competitor(s) online · verified {fetched['updated']}",
+                "completed" if fetched["updated"] else "partial",
+            ))
+            if fetched["updated"]:
+                entries = tracked(profile)
+                ctx["competitors"] = entries
+
+    selected = _match_competitors(entries, requested, question)
+    if not selected:
+        return {
+            "facts": ["No tracked competitors matched your request. Use Scan for competitors to discover candidates."],
+            "competitors": [], "charts": {}, "assumptions": [], "trace": trace,
+        }
+
+    latest_mrr = ctx["revenue"]["latest"]["mrr_cents"] if ctx["revenue"]["count"] else 0
+    listed_cents = ctx["listed_price_cents"]
+    facts = [f"Your workspace's listed plan is {usd(listed_cents)}/month."]
+    assumptions = ["Competitor plans differ in features and packaging; direct price gaps should be weighed against scope."]
+    priced_points = [{"label": "Our listed plan", "value": listed_cents}]
+    priced_entries = []
+
+    for entry in selected:
+        if "cents" in entry:
+            priced_entries.append(entry)
+            origin = ("user-reported" if entry.get("verification") == "user reported"
+                      else "verified web source" if entry.get("verification") == "verified web source"
+                      else "official pricing page")
+            plan_label = entry.get("plan") or "Listed plan"
+            facts.append(f"{entry['name']} ({plan_label}): {usd(entry['cents'])}/month ({origin}, {entry['observed_at'][:10]}).")
+            priced_points.append({"label": f"{entry['name']} · {plan_label}", "value": entry["cents"]})
+            if entry.get("previous") and entry["previous"].get("cents") is not None and re.search(
+                    r"change|cut|increase|previous|before|history", question, re.I):
+                prev = entry["previous"]
+                facts.append(f"Prior captured price for {entry['name']} was {usd(prev['cents'])}/month on {prev['observed_at'][:10]}.")
+            trace.extend(price_trace([entry]))
+        elif entry.get("pricing_model") == "usage_based":
+            implied = compute_implied_cost(entry, latest_mrr) if latest_mrr else None
+            detail = entry.get("plan") or entry.get("summary") or "Usage-based pricing"
+            if implied is not None:
+                facts.append(f"{entry['name']}: {detail} — equivalent to ~{usd(implied)}/month at your current {usd(latest_mrr)} MRR.")
+                priced_points.append({"label": f"{entry['name']} (implied at MRR)", "value": implied})
+                assumptions.append(f"{entry['name']} equivalent cost assumes your full {usd(latest_mrr)} MRR counts toward its usage fee.")
+            else:
+                facts.append(f"{entry['name']}: {detail} (official pricing page, {entry['observed_at'][:10]}).")
+            trace.extend(price_trace([entry]))
+        elif entry.get("pricing_model") in ("custom_quote", "performance_based"):
+            label = entry["pricing_model"].replace("_", " ")
+            detail = entry.get("plan") or entry.get("summary") or label
+            facts.append(f"{entry['name']}: {detail} ({label}, checked {entry['observed_at'][:10]}).")
+            trace.extend(price_trace([entry]))
+        else:
+            facts.append(f"{entry['name']} is tracked, but no public pricing could be fetched automatically (blocked or unparseable).")
+            trace.append(tool("Competitor directory", entry.get("citation", entry["url"])))
+
+    charts = {}
+    if len(priced_points) > 1:
+        charts["competitor_prices"] = {
+            "id": "competitor_prices",
+            "label": "Competitor pricing vs. our listed plan (USD/mo)",
+            "unit": "usd_cents",
+            "kind": "benchmark_bar",
+            "reference_cents": listed_cents,
+            "reference_label": f"Our plan ({usd(listed_cents)}/mo)",
+            "points": priced_points,
+        }
+
+    return {
+        "facts": facts,
+        "competitors": selected,
+        "charts": charts,
+        "assumptions": assumptions,
+        "trace": trace,
+    }
+
+
+def _review_topic_warning(ctx: dict, *, discount_requested: bool) -> list[str]:
+    latest = ctx["reviews"]["latest"]
+    if not discount_requested or not latest or not latest["topics"]:
+        return []
+    total_neg = latest["negative"]
+    pricing_neg = latest["topics"].get("pricing", 0)
+    top_topic, top_count = max(latest["topics"].items(), key=lambda pair: pair[1])
+    if top_topic != "pricing" and total_neg >= 2:
+        return [
+            f"Context check from {latest['month']} reviews: {top_count} of {total_neg} negative reviews cite "
+            f"{top_topic}, while only {pricing_neg} cite pricing. A discount alone may not resolve {top_topic}-driven churn."
+        ]
+    return []
+
+
+def run_cohort_scenario(
+    ctx: dict,
+    *,
+    user_count: int | None = None,
+    use_negative_review_users: bool = False,
+    discount_percent: float | None = None,
+    price_change_percent: float | None = None,
+    churn_count: int | None = None,
+    match_competitor: str | None = None,
+    billing: str = "monthly",
+    adoption_percent: float | None = None,
+) -> dict:
+    """General Decimal scenario engine for targeted discounts, price changes, churn & annual offers."""
+    rev = ctx["revenue"]
+    if not rev["count"]:
+        return {"facts": ["Import monthly revenue before running a revenue scenario."],
+                "charts": {}, "assumptions": [], "competitors": [], "trace": []}
+    base_mrr = rev["latest"]["mrr_cents"]
+    month = rev["latest"]["month"]
+    unit_price = ctx["listed_price_cents"]
+    est_users = ctx["implied_customers"] or 0
+    if unit_price <= 0:
+        return {"facts": ["Set a listed monthly plan price in your workspace profile to model per-user changes."],
+                "charts": {}, "assumptions": [], "competitors": [], "trace": []}
+
+    facts: list[str] = []
+    assumptions: list[str] = []
+    charts: dict = {}
+    competitors_used: list[dict] = []
+    trace = [tool("Cohort scenario engine", "Computed exact USD scenarios using Decimal math.")]
+
+    # Resolve cohort size if question references negative review users without an explicit count.
+    cohort = user_count
+    if cohort is None and use_negative_review_users and ctx["reviews"]["latest"]:
+        cohort = ctx["reviews"]["latest"]["negative"]
+        assumptions.append(f"Used {cohort} negative reviews from {ctx['reviews']['latest']['month']} as the target cohort size.")
+    if cohort is not None:
+        cohort = max(0, min(cohort, max(est_users, cohort)))
+
+    # Case A: Match a competitor's published monthly price.
+    if match_competitor:
+        matched = _match_competitors(ctx["competitors"], [match_competitor], match_competitor)
+        priced = [e for e in matched if "cents" in e]
+        if not priced:
+            return {"facts": [f"No fixed monthly USD price is captured for {match_competitor} to match."],
+                    "charts": {}, "assumptions": [], "competitors": matched, "trace": trace}
+        rival = priced[0]
+        competitors_used.append(rival)
+        target_users = cohort if cohort is not None else est_users
+        delta = (rival["cents"] - unit_price) * target_users
+        new_mrr = max(0, base_mrr + delta)
+        scope = f"{target_users} users" if cohort is not None else f"all ~{est_users} estimated users"
+        facts.append(
+            f"Starting from {month} MRR of {usd(base_mrr)}, matching {rival['name']}'s {usd(rival['cents'])}/month "
+            f"for {scope} (vs your {usd(unit_price)}/month) shifts MRR to {usd(new_mrr)} ({usd(delta)})."
+        )
+        assumptions.append(f"Assumes each affected user pays your listed {usd(unit_price)}/month plan with no change in customer count.")
+        charts["scenario"] = {
+            "id": "scenario", "label": f"MRR matching {rival['name']}", "unit": "usd_cents", "kind": "bar",
+            "points": [{"label": "Current MRR", "value": base_mrr}, {"label": f"Match {rival['name']}", "value": new_mrr}],
+        }
+        trace.extend(price_trace([rival]))
+        return {"facts": facts, "charts": charts, "assumptions": assumptions,
+                "competitors": competitors_used, "trace": trace}
+
+    # Case B: Targeted or blanket discount (monthly or annual).
+    if discount_percent is not None and 0 <= discount_percent <= 100:
+        disc_dec = Decimal(str(discount_percent)) / 100
+        if billing == "annual":
+            if adoption_percent is None and cohort is None:
+                adoption_percent = 25.0
+                assumptions.append("Assumed 25% of customers switch to annual billing (no share was specified).")
+            switched_mrr = (Decimal(cohort * unit_price) if cohort is not None
+                            else Decimal(base_mrr) * Decimal(str(adoption_percent)) / 100)
+            switched_mrr = min(switched_mrr, Decimal(base_mrr))
+            annual_mrr = rounded_cents(Decimal(base_mrr) - switched_mrr * disc_dec)
+            immediate_cash = rounded_cents(Decimal(base_mrr) - switched_mrr + switched_mrr * (1 - disc_dec) * 12)
+            label = f"{cohort} users" if cohort is not None else f"{adoption_percent:g}% of MRR"
+            facts.append(
+                f"Starting from {month} MRR of {usd(base_mrr)}, an annual offer at {discount_percent:g}% off for {label} "
+                f"produces {usd(annual_mrr)} MRR ({usd(annual_mrr - base_mrr)}) and {usd(immediate_cash)} immediate cash collected."
+            )
+            assumptions.append("Assumes full upfront annual payment and no change in total active customers.")
+            charts["scenario"] = {
+                "id": "scenario", "label": "Annual offer MRR vs current", "unit": "usd_cents", "kind": "bar",
+                "points": [{"label": "Current MRR", "value": base_mrr}, {"label": "Annual offer MRR", "value": annual_mrr}],
+            }
+            charts["scenario_cash"] = {
+                "id": "scenario_cash", "label": "Immediate cash collected", "unit": "usd_cents", "kind": "bar",
+                "points": [{"label": "Monthly billing", "value": base_mrr}, {"label": "With annual offer", "value": immediate_cash}],
+            }
+            facts.extend(_review_topic_warning(ctx, discount_requested=True))
+            return {"facts": facts, "charts": charts, "assumptions": assumptions,
+                    "competitors": [], "trace": trace}
+
+        # Monthly billing discount (targeted cohort if cohort given, else whole MRR).
+        if cohort is not None:
+            cohort_mrr = cohort * unit_price
+            cost_cents = rounded_cents(Decimal(cohort_mrr) * disc_dec)
+            discounted_mrr = max(0, base_mrr - cost_cents)
+            churn_all_mrr = max(0, base_mrr - cohort_mrr)
+            net_saved = discounted_mrr - churn_all_mrr
+            break_even = math.ceil(cost_cents / unit_price) if unit_price > 0 else cohort
+            facts.append(
+                f"Starting from {month} MRR of {usd(base_mrr)}, giving {discount_percent:g}% off to {cohort} users "
+                f"(at {usd(unit_price)}/month each, {usd(cohort_mrr)}/month at risk) costs {usd(cost_cents)}/month "
+                f"({cost_cents / base_mrr * 100:.2f}% of MRR), leaving {usd(discounted_mrr)}/month if all {cohort} stay."
+            )
+            facts.append(
+                f"If all {cohort} churn instead, MRR drops to {usd(churn_all_mrr)} (-{usd(cohort_mrr)}/month). "
+                f"Keeping all {cohort} saves {usd(net_saved)}/month vs full churn. Break-even: retain at least {break_even} "
+                f"of {cohort} users for the discount to pay for itself."
+            )
+            assumptions.append(
+                f"Assumes each of the {cohort} users pays your listed {usd(unit_price)}/month plan "
+                "(no per-account billing CSV was uploaded to verify individual tiers)."
+            )
+            charts["scenario"] = {
+                "id": "scenario", "label": f"Targeted {discount_percent:g}% discount ({cohort} users)",
+                "unit": "usd_cents", "kind": "delta_bar", "baseline_cents": base_mrr,
+                "points": [
+                    {"label": "Current MRR", "value": base_mrr, "delta": 0},
+                    {"label": f"Give {discount_percent:g}% off (all stay)", "value": discounted_mrr, "delta": discounted_mrr - base_mrr},
+                    {"label": f"No discount (all {cohort} churn)", "value": churn_all_mrr, "delta": churn_all_mrr - base_mrr},
+                ],
+            }
+            facts.extend(_review_topic_warning(ctx, discount_requested=True))
+            return {"facts": facts, "charts": charts, "assumptions": assumptions,
+                    "competitors": [], "trace": trace}
+
+        # Blanket monthly discount.
+        new_mrr = rounded_cents(Decimal(base_mrr) * (1 - disc_dec))
+        facts.append(
+            f"A blanket {discount_percent:g}% monthly discount from {month} MRR of {usd(base_mrr)} "
+            f"reduces MRR to {usd(new_mrr)} (-{usd(base_mrr - new_mrr)}/month)."
+        )
+        assumptions.append("Applies the discount uniformly across all MRR with no customer count change.")
+        charts["scenario"] = {
+            "id": "scenario", "label": "Blanket discount impact", "unit": "usd_cents", "kind": "bar",
+            "points": [{"label": "Current MRR", "value": base_mrr}, {"label": f"{discount_percent:g}% off", "value": new_mrr}],
+        }
+        return {"facts": facts, "charts": charts, "assumptions": assumptions, "competitors": [], "trace": trace}
+
+    # Case C: Price increase (or decrease) with break-even churn tolerance.
+    if price_change_percent is not None and -90 <= price_change_percent <= 500:
+        change = Decimal(str(price_change_percent)) / 100
+        new_unit = rounded_cents(Decimal(unit_price) * (1 + change))
+        new_mrr = rounded_cents(Decimal(base_mrr) * (1 + change))
+        if new_unit > 0 and change > 0 and est_users > 0:
+            break_even_keep = math.ceil(base_mrr / new_unit)
+            max_loss = max(0, est_users - break_even_keep)
+            facts.append(
+                f"Starting from {month} MRR of {usd(base_mrr)} (~{est_users} users at {usd(unit_price)}/month), "
+                f"a {price_change_percent:g}% price increase raises the plan to {usd(new_unit)}/month and MRR to "
+                f"{usd(new_mrr)} if nobody leaves. Break-even: you can afford to lose up to {max_loss} users "
+                f"({max_loss / est_users * 100:.1f}%) before MRR drops below {usd(base_mrr)}."
+            )
+        else:
+            facts.append(
+                f"A {price_change_percent:g}% price change shifts the listed plan from {usd(unit_price)} to "
+                f"{usd(new_unit)}/month and MRR from {usd(base_mrr)} to {usd(new_mrr)} (assuming constant users)."
+            )
+        assumptions.append(f"Uses listed plan price of {usd(unit_price)}/month and ~{est_users} estimated users.")
+        charts["scenario"] = {
+            "id": "scenario", "label": f"MRR with {price_change_percent:+g}% price change",
+            "unit": "usd_cents", "kind": "delta_bar", "baseline_cents": base_mrr,
+            "points": [
+                {"label": "Current MRR", "value": base_mrr, "delta": 0},
+                {"label": "Adjusted MRR", "value": new_mrr, "delta": new_mrr - base_mrr},
+            ],
+        }
+        return {"facts": facts, "charts": charts, "assumptions": assumptions, "competitors": [], "trace": trace}
+
+    # Case D: Direct churn / retention count impact.
+    if churn_count is not None and churn_count >= 0:
+        loss = churn_count * unit_price
+        after = max(0, base_mrr - loss)
+        facts.append(
+            f"Losing {churn_count} users at {usd(unit_price)}/month costs {usd(loss)}/month "
+            f"({loss / base_mrr * 100:.2f}% of {month} MRR), lowering MRR from {usd(base_mrr)} to {usd(after)}."
+        )
+        assumptions.append(f"Assumes each departing user pays your listed {usd(unit_price)}/month plan.")
+        charts["scenario"] = {
+            "id": "scenario", "label": f"MRR if {churn_count} users churn",
+            "unit": "usd_cents", "kind": "delta_bar", "baseline_cents": base_mrr,
+            "points": [
+                {"label": "Current MRR", "value": base_mrr, "delta": 0},
+                {"label": f"After -{churn_count} users", "value": after, "delta": after - base_mrr},
+            ],
+        }
+        return {"facts": facts, "charts": charts, "assumptions": assumptions, "competitors": [], "trace": trace}
+
+    return {"facts": ["Specify a discount %, price change %, churn count, or competitor to simulate."],
+            "charts": {}, "assumptions": [], "competitors": [], "trace": trace}
+
+
+def run_mrr_percent_scenario(ctx: dict, change_basis_points: int) -> dict:
+    if not ctx["revenue"]["count"]:
+        return {"facts": ["Import monthly revenue before running an MRR percentage scenario."],
+                "charts": {}, "assumptions": [], "trace": []}
+    if not -10000 <= change_basis_points <= 100000:
+        return {"facts": ["Specify an MRR percentage change between -100% and +1,000%."],
+                "charts": {}, "assumptions": [], "trace": []}
+    latest = ctx["revenue"]["latest"]
+    projected = rounded_cents(Decimal(latest["mrr_cents"]) * (10000 + change_basis_points) / 10000)
+    direction = "decrease" if change_basis_points < 0 else "increase"
+    return {
+        "facts": [
+            f"Starting from {latest['month']} MRR of {usd(latest['mrr_cents'])}, an assumed "
+            f"{abs(change_basis_points) / 100:g}% {direction} would produce {usd(projected)} in MRR."
+        ],
+        "charts": {
+            "scenario": {
+                "id": "scenario", "label": "Observed and hypothetical MRR", "unit": "usd_cents",
+                "kind": "delta_bar", "baseline_cents": latest["mrr_cents"],
+                "points": [
+                    {"label": "Observed", "value": latest["mrr_cents"], "delta": 0},
+                    {"label": "Hypothetical", "value": projected, "delta": projected - latest["mrr_cents"]},
+                ],
+            }
+        },
+        "assumptions": ["Applies the stated percentage directly to the latest observed monthly MRR."],
+        "trace": [tool("MRR scenario calculator", f"Applied {change_basis_points / 100:+g}% to {latest['month']} MRR.")],
+    }

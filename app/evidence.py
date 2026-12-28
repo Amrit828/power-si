@@ -16,8 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints
 from app.accounts import SESSION, active, database, tracked
 from app.feedback import classify
 from app.gemini import GeminiError, GeminiInterpreter, get_interpreter
+from app.pricing_fetch import fetch_and_save, refresh_discovered
 from app.provider_keys import overrides
-from app.radar import named_prices, refresh
+from app.radar import SOURCES, named_prices, refresh
 from app.scenarios import rounded_cents
 
 router = APIRouter(prefix="/api")
@@ -47,6 +48,7 @@ class AnalysisQuestion(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     mode: Literal["historical", "scenario"] | None = None
     benchmark: str | None = None
+    previous_question: Annotated[str, StringConstraints(max_length=2000)] | None = None
 
 
 class HistoricalChart(BaseModel):
@@ -239,17 +241,94 @@ def pricing_report(entries, monthly_cents):
 
 
 def price_trace(entries):
-    return [tool("Official pricing page", f"{row['name']} · {row['url']} · captured {row['observed_at']}")
-            for row in entries]
+    traces = []
+    for row in entries:
+        verification = row.get("verification")
+        if verification == "user reported":
+            label = "User-reported price"
+        elif verification == "verified web source":
+            label = f"Verified web source ({row.get('source_kind') or 'web'})"
+        else:
+            label = "Official pricing page"
+        traces.append(tool(label, f"{row['name']} · {row['url']} · captured {row['observed_at']}"))
+    return traces
 
 
 @router.post("/competitors/refresh")
-def refresh_competitors(profile=Depends(signed_in)):
-    sources = {entry["source"] for entry in tracked(profile) if "cents" in entry}
-    if not sources:
-        raise HTTPException(422, "This workspace has no tracked official pricing pages.")
-    failures = refresh(keys=sources)
-    return {"updated": len(sources - failures.keys()), "failed": sorted(failures)}
+def refresh_competitors(profile=Depends(signed_in),
+                        interpreter: GeminiInterpreter = Depends(get_interpreter)):
+    entries = tracked(profile)
+    if not entries:
+        raise HTTPException(422, "Scan for competitors before refreshing prices.")
+    curated = {entry["source"] for entry in entries if entry["source"] in SOURCES}
+    discovered = [entry for entry in entries if entry["source"] not in SOURCES]
+    curated_failures = refresh(keys=curated) if curated else {}
+    curated_updated = len(curated - curated_failures.keys())
+    online = refresh_discovered(discovered, interpreter=interpreter)
+    return {
+        "updated": curated_updated + online["updated"],
+        "failed": sorted(list(curated_failures.keys()) + online["failed"]),
+        "models": {**{key: "fixed_monthly" for key in (curated - curated_failures.keys())},
+                   **online["models"]},
+    }
+
+
+class FetchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: str = Field(min_length=1, max_length=253)
+
+
+@router.post("/competitors/fetch")
+def fetch_competitor_price(data: FetchRequest, profile=Depends(signed_in),
+                           interpreter: GeminiInterpreter = Depends(get_interpreter)):
+    if data.source in SOURCES:
+        failures = refresh(keys={data.source})
+        if failures:
+            return {"source": data.source, "status": "unavailable", "detail": failures[data.source]}
+        entry = next((e for e in tracked(profile) if e["source"] == data.source), None)
+        return {"source": data.source, "status": "updated", "observation": entry}
+    entry = next((e for e in tracked(profile) if e["source"] == data.source), None)
+    if not entry:
+        raise HTTPException(404, "Track the competitor before fetching pricing.")
+    return fetch_and_save(entry, interpreter=interpreter)
+
+
+class PriceInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: str = Field(min_length=1, max_length=253)
+    plan: str = Field(min_length=1, max_length=100)
+    monthly_cents: int = Field(strict=True, ge=0, le=100_000_000)
+    url: str = Field(max_length=2000)
+
+
+@router.post("/competitors/price")
+def save_competitor_price(data: PriceInput, profile=Depends(signed_in)):
+    if data.source in SOURCES:
+        raise HTTPException(422, "Refresh curated prices from their official pages.")
+    entry = next((e for e in tracked(profile) if e["source"] == data.source), None)
+    if not entry:
+        raise HTTPException(404, "Track the competitor before adding a price.")
+    try:
+        link = urlsplit(data.url)
+        domain = urlsplit("https://" + data.source).hostname
+        host = link.hostname or ""
+        if (link.scheme != "https" or link.username or link.password or not domain or
+                not (host == domain or host.endswith("." + domain)) or not data.plan.strip()):
+            raise ValueError("Invalid source")
+    except ValueError as exc:
+        raise HTTPException(422, "Use an HTTPS page on the tracked company's domain.") from exc
+    previous = ({key: entry[key] for key in ("observed_at", "cents")} if "cents" in entry and entry.get("plan") == data.plan.strip() else None)
+    updated = {**entry, "url": data.url, "plan": data.plan.strip(), "cents": data.monthly_cents,
+               "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               "previous": previous, "verification": "user reported"}
+    with database() as db:
+        rows = db.execute("SELECT domain,details FROM tracked WHERE company=?", (profile["id"],)).fetchall()
+        for row in rows:
+            if json.loads(row["details"])["source"] == data.source:
+                db.execute("UPDATE tracked SET details=? WHERE company=? AND domain=?",
+                           (json.dumps(updated), profile["id"], row["domain"]))
+                break
+    return updated
 
 
 def review_periods(rows):
@@ -270,129 +349,3 @@ def review_periods(rows):
 def chart(chart_id, rows, label, unit, field):
     return {"id": chart_id, "label": label, "unit": unit, "kind": "bar" if unit == "percent" else "line",
             "points": [{"label": row["month"], "value": row[field]} for row in rows]}
-
-
-@router.post("/analyze")
-def analyze(query: AnalysisQuestion, profile=Depends(signed_in),
-            interpreter: GeminiInterpreter = Depends(get_interpreter)):
-    records = read_indexes(profile)
-    revenue = records.get("revenue", {}).get("rows", [])
-    trace = [tool("SQLite", "Loaded the current workspace imports.")]
-    sources = {kind: record["source"] for kind, record in records.items()}
-    intent = query.mode
-    plan = None
-    if intent is None:
-        try:
-            plan = route_question(query.question, interpreter)
-        except GeminiError as exc:
-            # Keep a narrow retrospective path available when provider quota is exhausted.
-            question = query.question.lower()
-            retrospective = re.search(r"\b(what (?:happened|changed)|why did|how did)\b", question)
-            conditional = re.search(r"\b(if|would|could|hypothetical|simulate|project)\b", question)
-            if not retrospective or conditional:
-                return {"sources": sources, "trace": trace + interpreter.attempts, "error": str(exc)}
-            intent = "historical"
-            trace.append(tool("Question routing", "Recognized a retrospective question locally."))
-        else:
-            intent = plan.intent
-            trace.append(tool("Question routing", f"{interpreter.model} · {intent}"))
-            if intent == "clarify":
-                return {"sources": sources, "trace": trace + interpreter.attempts,
-                        "error": plan.clarification or "Ask about past results or describe a hypothetical MRR change."}
-
-    if intent == "competitors":
-        entries = benchmark_rows(query.question, tracked(profile), query.benchmark)
-        if not entries:
-            return {"trace": trace + interpreter.attempts,
-                    "error": "No captured pricing observations for this competitor selection."}
-        return {**pricing_report(entries, profile["monthly_cents"]),
-                "trace": trace + interpreter.attempts + price_trace(entries)}
-
-    if intent == "scenario":
-        if not revenue:
-            if plan:
-                return {"sources": sources, "trace": trace + interpreter.attempts,
-                        "error": "Upload monthly revenue before running a what-if question."}
-            raise HTTPException(422, "Upload monthly revenue before running a what-if question.")
-        assumption = plan
-        if assumption is None:
-            try:
-                assumption = interpreter.structured(
-                    "Extract an explicitly specified hypothetical percentage change to overall MRR. "
-                    "Return signed basis points (up 10% is 1000). Only extract changes to overall MRR "
-                    "and never infer the effect of a pricing or retention change. For other requests "
-                    "set change_basis_points to null and ask for an explicit hypothetical MRR percentage.",
-                    query.question, ChangeAssumption)
-            except GeminiError as exc:
-                return {"sources": sources, "trace": trace + interpreter.attempts, "error": str(exc)}
-        points = assumption.change_basis_points
-        if points is None or not -10000 <= points <= 100000:
-            entries = named_prices(query.question, tracked(profile))
-            if not entries and query.benchmark and re.search(r"\b(match|rival|competitor)\b", query.question, re.I):
-                entries = benchmark_rows(query.question, tracked(profile), query.benchmark)
-            return {**(pricing_report(entries, profile["monthly_cents"]) if entries else {}),
-                    "sources": sources, "trace": trace + interpreter.attempts + price_trace(entries),
-                    "error": ("The uploaded MRR totals don’t show how many subscribers would accept a price "
-                              "change. Specify an MRR percentage or use the Demo to model retention."
-                              if entries else assumption.clarification or
-                              "Enter an explicit MRR change between −100% and +1,000%.")}
-        latest = revenue[-1]
-        projected = rounded_cents(Decimal(latest["mrr_cents"]) * (10000 + points) / 10000)
-        trace.extend(interpreter.attempts)
-        trace.append(tool("Decimal scenario calculator", "Applied the stated percentage to the latest observed MRR."))
-        return {"sources": {"revenue": sources["revenue"]}, "trace": trace,
-                "scenario": {"from": latest, "projected_cents": projected, "basis_points": points},
-                "chart": {"id": "scenario", "label": "Observed and hypothetical MRR", "unit": "usd_cents",
-                          "kind": "bar", "points": [
-                              {"label": "Observed", "value": latest["mrr_cents"]},
-                              {"label": "Hypothetical", "value": projected}]}}
-
-    reviews = review_periods(records.get("reviews", {}).get("rows", []))
-    charts = {}
-    comparison = None
-    if revenue:
-        before, after = revenue[-2:]
-        delta = after["mrr_cents"] - before["mrr_cents"]
-        comparison = {"before": before, "after": after, "delta_cents": delta, "delta_percent": None}
-        if before["mrr_cents"]:
-            comparison["delta_percent"] = float(round(Decimal(delta * 100) / before["mrr_cents"], 2))
-        charts["mrr_history"] = chart("mrr_history", revenue, "Observed monthly recurring revenue",
-                                      "usd_cents", "mrr_cents")
-        trace.append(tool("Revenue comparison", "Compared the latest two uploaded months in USD."))
-    if reviews:
-        trace.append(tool("Review sentiment", "Aggregated star and keyword classifications by month."))
-        charts["review_sentiment"] = chart("review_sentiment", reviews, "Share of reviews classified negative",
-                                           "percent", "negative_percent")
-    if not charts:
-        raise HTTPException(422, "Upload revenue or reviews to analyze your workspace.")
-    selected = next(iter(charts))
-    chosen_by = "default"
-    if plan and plan.chart in charts:
-        selected = plan.chart
-        chosen_by = interpreter.model
-    elif len(charts) > 1 and query.mode == "historical":
-        try:
-            choice = interpreter.structured(
-                "Choose review_sentiment for questions about customers, sentiment or reviews. "
-                "Choose mrr_history for questions about revenue, losses or trends in MRR. "
-                "Return only the chart identifier in the schema.",
-                query.question, HistoricalChart)
-            selected = choice.chart
-            chosen_by = interpreter.model
-        except GeminiError:
-            # The verified report remains available when model quota is exhausted.
-            if any(word in query.question.lower() for word in ("reviews", "sentiment", "feedback")):
-                selected = "review_sentiment"
-    elif len(charts) > 1 and plan is None:
-        if any(word in query.question.lower() for word in ("reviews", "sentiment", "feedback")):
-            selected = "review_sentiment"
-    trace.extend(interpreter.attempts)
-    trace.append(tool("Chart selection", f"{charts[selected]['label']} · {chosen_by}"))
-    named = named_prices(query.question, tracked(profile))
-    entries = named or (benchmark_rows(query.question, tracked(profile), query.benchmark)
-                        if re.search(r"\b(competitor|rival|pricing)\b", query.question, re.I) else [])
-    if entries:
-        charts.update(pricing_report(entries, profile["monthly_cents"])["charts"])
-        trace.extend(price_trace(entries))
-    return {"sources": sources, "trace": trace, "comparison": comparison, "reviews": reviews,
-            "charts": charts, "selected_chart": selected, "competitors": entries}

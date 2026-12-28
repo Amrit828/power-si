@@ -13,6 +13,8 @@ from app.main import app
 @pytest.fixture
 def workspace(tmp_path, monkeypatch):
     monkeypatch.setattr(accounts, "DB", tmp_path / "test.sqlite3")
+    monkeypatch.setattr(accounts, "refresh_discovered", lambda entries, interpreter=None: {"updated": 0, "failed": [], "models": {}})
+    monkeypatch.setattr(accounts, "discover_via_web_search", lambda profile, interpreter, limit=4: [])
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(accounts, "directory", lambda: [

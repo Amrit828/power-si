@@ -1,7 +1,33 @@
 const datasetForm = byId("upload-source");
 const keyForm = byId("keys-form");
+const priceForm = byId("price-form");
+let priceSource;
 let report;
-
+let previousQuestion;
+window.openPrice = entry => {
+  priceSource = entry.source;
+  priceForm.reset();
+  priceForm.elements.plan.value = entry.plan || "";
+  priceForm.elements.price.value = entry.cents == null ? "" : entry.cents / 100;
+  priceForm.elements.url.value = entry.url;
+  byId("price-company").textContent = entry.name;
+  message("price-status");
+  byId("price-dialog").showModal();
+};
+priceForm.onsubmit = async event => {
+  event.preventDefault();
+  const fields = priceForm.elements;
+  const button = priceForm.querySelector("button");
+  button.disabled = true;
+  try {
+    await request("/api/competitors/price", {source: priceSource, plan: fields.plan.value,
+      monthly_cents: Math.round(Number(fields.price.value) * 100), url: fields.url.value});
+    byId("price-dialog").close();
+    await loadBenchmarks();
+    message("radar-status", "User-reported price saved.");
+  } catch (error) { message("price-status", error.message); }
+  finally { button.disabled = false; }
+};
 function addText(node, tag, value) {
   const element = document.createElement(tag);
   element.textContent = value;
@@ -27,67 +53,181 @@ function showTools(id, trace = []) {
   }
 }
 
-function showScenarioExplanation(simulation) {
-  const {assumptions, scenarios, annual_invoice_per_signup_cents: invoice} = simulation;
-  const [hold, match, annual] = scenarios;
-  const signup = assumptions.annual_signups;
-  const totalPrepaid = invoice * signup;
-  const gap = match.ending_mrr_cents - annual.ending_mrr_cents;
-  const comparison = gap === 0 ? "Matching and annual billing produce the same MRR."
-    : (gap > 0 ? "Matching the rival" : "The annual offer") + " produces " +
-      money(Math.abs(gap)) + " more MRR than " + (gap > 0 ? "the annual offer." : "matching the rival.");
-  byId("simple-answer").textContent =
-    hold.ending_customers + " customers stay if you hold price, compared with " +
-    match.ending_customers + " if you match and " + annual.ending_customers + " with the annual offer. " +
-    comparison + " The " + signup + " assumed annual signups pay " + money(invoice) +
-    " each upfront, which adds " + money(totalPrepaid) +
-    " to this month's cash. Their subscriptions count toward MRR over 12 months.";
-  byId("demo-chart").hidden = true;
-  message("plot-status");
-  showTools("scenario-trace", [
-    {tool: "Demo inputs", detail: "Synthetic subscription ledger and scenario assumptions", status: "loaded"},
-    ...(selected ? [{tool: "Competitor radar", detail: selected.url + " · " + selected.observed_at, status: "loaded"}] : []),
-    {tool: "Decimal scenario calculator", detail: "Calculated customers, MRR and cash", status: "completed"},
-  ]);
-}
-
 function plot(container, chart) {
   container.hidden = false;
   container.replaceChildren();
   addText(container, "h3", chart.label);
   const format = chart.unit === "usd_cents" ? money :
     chart.unit === "percent" ? value => value + "%" : value => String(value);
-  const points = chart.points;
-  if (chart.kind === "line" && points.length > 1) {
+  const points = chart.points || [];
+
+  if (chart.kind === "forecast_band" && chart.observed && chart.forecast) {
     const canvas = document.createElement("canvas");
     canvas.width = 760;
-    canvas.height = 240;
+    canvas.height = 250;
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", chart.label + ". Exact values below.");
+    container.append(canvas);
+    const ctx = canvas.getContext("2d");
+    const padL = 62, padR = 24, padT = 22, padB = 30;
+    const obs = chart.observed;
+    const fc = chart.forecast;
+    const total = obs.length + fc.length;
+    const allVals = [...obs.map(p => p.value), ...fc.flatMap(p => [p.p10, p.p90])];
+    const minV = Math.max(0, Math.min(...allVals) * 0.9);
+    const maxV = Math.max(minV + 1, Math.max(...allVals) * 1.08);
+    const x = i => padL + i * (canvas.width - padL - padR) / Math.max(1, total - 1);
+    const y = v => canvas.height - padB - (v - minV) / (maxV - minV) * (canvas.height - padT - padB);
+    ctx.strokeStyle = "#e5dfd5";
+    ctx.fillStyle = "#68655e";
+    ctx.font = "11px system-ui, sans-serif";
+    for (let r = 0; r <= 4; r++) {
+      const val = minV + (maxV - minV) * r / 4;
+      const py = y(val);
+      ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(canvas.width - padR, py); ctx.stroke();
+      ctx.fillText(money(Math.round(val)), 4, py + 4);
+    }
+    // P10-P90 shaded uncertainty band.
+    const lastObs = obs.at(-1);
+    const bandStart = obs.length - 1;
+    ctx.fillStyle = "rgba(191, 152, 54, 0.22)";
+    ctx.beginPath();
+    ctx.moveTo(x(bandStart), y(lastObs.value));
+    fc.forEach((p, i) => ctx.lineTo(x(obs.length + i), y(p.p90)));
+    for (let i = fc.length - 1; i >= 0; i--) ctx.lineTo(x(obs.length + i), y(fc[i].p10));
+    ctx.closePath(); ctx.fill();
+    // Solid observed line.
+    ctx.strokeStyle = "#1a3a5c"; ctx.lineWidth = 3; ctx.setLineDash([]);
+    ctx.beginPath();
+    obs.forEach((p, i) => i ? ctx.lineTo(x(i), y(p.value)) : ctx.moveTo(x(i), y(p.value)));
+    ctx.stroke();
+    // Dashed P50 forecast line.
+    ctx.strokeStyle = "#a17a21"; ctx.lineWidth = 2.5; ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.moveTo(x(bandStart), y(lastObs.value));
+    fc.forEach((p, i) => ctx.lineTo(x(obs.length + i), y(p.p50)));
+    ctx.stroke(); ctx.setLineDash([]);
+    // Dots & legend.
+    fc.forEach((p, i) => {
+      ctx.fillStyle = "#a17a21";
+      ctx.beginPath(); ctx.arc(x(obs.length + i), y(p.p50), 4, 0, Math.PI * 2); ctx.fill();
+    });
+    const legend = addText(container, "p", "Solid navy: observed · Dashed gold: P50 forecast · Shaded band: P10–P90 range (" +
+      obs[0].label + " → " + fc.at(-1).label + ")");
+    legend.className = "chart-dates";
+  } else if ((chart.kind === "line_anomaly" || chart.kind === "line") && points.length > 1) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 760;
+    canvas.height = 250;
     canvas.setAttribute("role", "img");
     canvas.setAttribute("aria-label", chart.label + " by month. Exact values below.");
     container.append(canvas);
-    const context = canvas.getContext("2d");
-    const padding = 24;
-    const max = Math.max(1, ...points.map(point => point.value));
-    const x = index => padding + index * (canvas.width - padding * 2) / (points.length - 1);
-    const y = point => canvas.height - padding - point.value / max * (canvas.height - padding * 2);
-    context.strokeStyle = "#e5dfd5";
-    for (let row = 0; row <= 4; row++) {
-      const position = padding + row * (canvas.height - padding * 2) / 4;
-      context.beginPath();
-      context.moveTo(padding, position);
-      context.lineTo(canvas.width - padding, position);
-      context.stroke();
+    const ctx = canvas.getContext("2d");
+    const padL = 62, padR = 24, padT = 24, padB = 30;
+    const vals = points.map(p => p.value);
+    const minV = chart.unit === "percent" ? 0 : Math.max(0, Math.min(...vals) * 0.85);
+    const maxV = chart.unit === "percent" ? 100 : Math.max(minV + 1, Math.max(...vals) * 1.08);
+    const x = i => padL + i * (canvas.width - padL - padR) / (points.length - 1);
+    const y = v => canvas.height - padB - (v - minV) / (maxV - minV) * (canvas.height - padT - padB);
+    ctx.strokeStyle = "#e5dfd5";
+    ctx.fillStyle = "#68655e";
+    ctx.font = "11px system-ui, sans-serif";
+    for (let r = 0; r <= 4; r++) {
+      const val = minV + (maxV - minV) * r / 4;
+      const py = y(val);
+      ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(canvas.width - padR, py); ctx.stroke();
+      ctx.fillText(chart.unit === "percent" ? Math.round(val) + "%" : money(Math.round(val)), 4, py + 4);
     }
-    context.beginPath();
-    context.lineWidth = 3;
-    context.strokeStyle = "#28547e";
-    points.forEach((point, index) => {
-      if (index) context.lineTo(x(index), y(point));
-      else context.moveTo(x(index), y(point));
+    // Area fill.
+    ctx.fillStyle = "rgba(40, 84, 126, 0.10)";
+    ctx.beginPath();
+    ctx.moveTo(x(0), canvas.height - padB);
+    points.forEach((p, i) => ctx.lineTo(x(i), y(p.value)));
+    ctx.lineTo(x(points.length - 1), canvas.height - padB);
+    ctx.closePath(); ctx.fill();
+    // Line.
+    ctx.beginPath(); ctx.lineWidth = 3; ctx.strokeStyle = "#28547e";
+    points.forEach((p, i) => i ? ctx.lineTo(x(i), y(p.value)) : ctx.moveTo(x(i), y(p.value)));
+    ctx.stroke();
+    // Highlight drop anomaly markers in coral/red.
+    points.forEach((p, i) => {
+      if (p.anomaly) {
+        ctx.fillStyle = "#bf3d34";
+        ctx.beginPath(); ctx.arc(x(i), y(p.value), 5.5, 0, Math.PI * 2); ctx.fill();
+        ctx.font = "bold 10px system-ui, sans-serif";
+        ctx.fillText(p.label.slice(5) + " drop", Math.min(x(i) - 18, canvas.width - 68), Math.max(12, y(p.value) - 10));
+      }
     });
-    context.stroke();
-    const dates = addText(container, "p", points[0].label + " to " + points.at(-1).label);
+    const dates = addText(container, "p", points[0].label + " to " + points.at(-1).label +
+      (points.some(p => p.anomaly) ? " · Red markers indicate monthly drops" : ""));
     dates.className = "chart-dates";
+  } else if (chart.kind === "benchmark_bar" && points.length) {
+    const max = Math.max(1, chart.reference_cents || 0, ...points.map(p => p.value));
+    const refPct = chart.reference_cents ? (100 * chart.reference_cents / max) : 0;
+    const wrap = document.createElement("div");
+    wrap.className = "bench-bars";
+    for (const point of points) {
+      const row = document.createElement("div");
+      row.className = "bench-row" + (point.label === "Our listed plan" ? " self" : "");
+      addText(row, "span", point.label).className = "bench-label";
+      const track = document.createElement("div");
+      track.className = "bench-track";
+      const fill = document.createElement("i");
+      fill.style.width = Math.min(100, 100 * point.value / max) + "%";
+      track.append(fill);
+      if (refPct > 0) {
+        const ref = document.createElement("b");
+        ref.className = "bench-ref";
+        ref.style.left = Math.min(100, refPct) + "%";
+        ref.title = chart.reference_label || "Our plan";
+        track.append(ref);
+      }
+      row.append(track, addText(row, "span", format(point.value)));
+      wrap.append(row);
+    }
+    container.append(wrap);
+    if (chart.reference_label) {
+      addText(container, "p", "Dashed gold line: " + chart.reference_label).className = "chart-dates";
+    }
+  } else if (chart.kind === "topic_bars" && points.length) {
+    const total = Math.max(1, points.reduce((acc, p) => acc + p.value, 0));
+    const wrap = document.createElement("div");
+    wrap.className = "topic-bars";
+    for (const point of points) {
+      const pct = Math.round(100 * point.value / total);
+      const row = document.createElement("div");
+      row.className = "topic-row";
+      addText(row, "span", point.label);
+      const track = document.createElement("div");
+      track.className = "topic-track";
+      const fill = document.createElement("i");
+      fill.style.width = pct + "%";
+      track.append(fill);
+      row.append(track, addText(row, "span", point.value + " (" + pct + "%)"));
+      wrap.append(row);
+    }
+    container.append(wrap);
+  } else if (chart.kind === "delta_bar" && points.length) {
+    const max = Math.max(1, ...points.map(p => p.value));
+    const wrap = document.createElement("div");
+    wrap.className = "delta-bars";
+    for (const point of points) {
+      const delta = point.delta || 0;
+      const cls = delta > 0 ? "pos" : delta < 0 ? "neg" : "base";
+      const row = document.createElement("div");
+      row.className = "delta-row " + cls;
+      addText(row, "span", point.label);
+      const track = document.createElement("div");
+      track.className = "delta-track";
+      const fill = document.createElement("i");
+      fill.style.width = (100 * point.value / max) + "%";
+      track.append(fill);
+      const valBox = document.createElement("span");
+      valBox.textContent = format(point.value) + (delta ? " (" + (delta > 0 ? "+" : "−") + format(Math.abs(delta)) + ")" : "");
+      row.append(track, valBox);
+      wrap.append(row);
+    }
+    container.append(wrap);
   } else {
     const max = chart.unit === "percent" ? 100 : Math.max(1, ...points.map(point => point.value));
     const bars = document.createElement("div");
@@ -102,73 +242,20 @@ function plot(container, chart) {
     }
     container.append(bars);
   }
+
   const values = document.createElement("details");
   addText(values, "summary", "Chart values");
   const list = document.createElement("ul");
-  for (const point of points) addText(list, "li", point.label + " · " + format(point.value));
+  if (chart.kind === "forecast_band" && chart.forecast) {
+    for (const p of chart.forecast) {
+      addText(list, "li", p.label + " · P10 " + money(p.p10) + " · P50 " + money(p.p50) + " · P90 " + money(p.p90));
+    }
+  } else {
+    for (const point of points) addText(list, "li", point.label + " · " + format(point.value));
+  }
   values.append(list);
   container.append(values);
 }
-
-byId("suggest-chart").onclick = async () => {
-  if (!current) return;
-  const button = byId("suggest-chart");
-  const simulation = current;
-  button.disabled = true;
-  message("plot-status", "Choosing what to plot…");
-  try {
-    const questionText = question.value.trim() || "Compare MRR across these options.";
-    const choice = await request("/api/scenario-chart", {question: questionText, mode: "scenario"});
-    if (simulation !== current) return;
-    const [field, unit, label] = {
-      mrr: ["ending_mrr_cents", "usd_cents", "Monthly recurring revenue"],
-      cash: ["next_month_cash_cents", "usd_cents", "Cash collected next month"],
-      retained: ["ending_customers", "count", "Customers retained"],
-    }[choice.chart || "mrr"];
-    plot(byId("demo-chart"), {kind: "bar", label, unit,
-      points: simulation.scenarios.map((row, index) => ({
-        label: ["Hold price", "Match rival", "Annual offer"][index], value: row[field],
-      }))});
-    const prior = Array.from(byId("scenario-trace").children, item => item.textContent);
-    showTools("scenario-trace", choice.trace);
-    for (const text of prior.reverse()) {
-      const item = document.createElement("li");
-      item.textContent = text;
-      byId("scenario-trace").prepend(item);
-    }
-    message("plot-status", choice.error ? "Showing the default MRR chart. " + choice.error : "");
-  } catch (error) {
-    message("plot-status", error.message);
-  } finally {
-    button.disabled = false;
-  }
-};
-
-async function chooseData(real) {
-  if (real && !profile) return authMode(true);
-  byId("data-result").hidden = true;
-  byId("real-workspace").hidden = !real;
-  byId("workspace").hidden = real;
-  byId("history-button").hidden = real;
-  document.querySelector("aside .shop").hidden = real;
-  document.querySelector(".period").hidden = real;
-  byId("tab-data").setAttribute("aria-pressed", String(real));
-  byId("tab-demo").setAttribute("aria-pressed", String(!real));
-  document.querySelector(".demo").textContent = real ? "Imported data" : "Synthetic subscriptions";
-  const example = byId("example-scenario");
-  example.dataset.question = real ? "What if MRR grows 10% from the latest month?" :
-    "What if 7 customers take the annual offer at 20% off?";
-  example.textContent = real ? "10% MRR growth" : "Annual offer";
-  if (real) await refreshSources();
-}
-byId("tab-data").onclick = () => chooseData(true);
-byId("tab-demo").onclick = () => chooseData(false);
-window.initEvidence = () => {
-  byId("api-settings").hidden = !profile;
-  if (profile) refreshSources().then(sources => {
-    if (Object.keys(sources).length && byId("tab-data").getAttribute("aria-pressed") === "false") chooseData(true);
-  });
-};
 
 function printSources(list, sources) {
   list.replaceChildren();
@@ -287,98 +374,103 @@ datasetForm.onsubmit = async event => {
   } finally { button.disabled = false; }
 };
 
+function pricingLabel(row) {
+  if (row.cents != null) return money(row.cents) + "/month";
+  const model = row.pricing_model;
+  if (model === "usage_based") return "Usage-based pricing";
+  if (model === "custom_quote") return "Custom quote";
+  if (model === "performance_based") return "Performance-based pricing";
+  return "No captured price";
+}
+
+function sourceLinkLabel(row) {
+  if (row.verification === "user reported") return "User-reported pricing source";
+  if (row.verification === "verified web source") return "Verified web source" + (row.source_kind ? " (" + row.source_kind + ")" : "");
+  if (row.cents != null || ["usage_based", "custom_quote", "performance_based"].includes(row.pricing_model)) {
+    return "Official pricing page";
+  }
+  return "Source";
+}
+
 function renderCompetitors(container, entries) {
   container.replaceChildren();
   if (!entries.length) return;
-  addText(container, "h3", "Competitor pricing observations");
+  addText(container, "h3", "Competitor evidence");
   const list = document.createElement("ul");
   for (const row of entries) {
-    const item = addText(list, "li", row.name + " · " + row.plan + " · " +
-      money(row.cents) + "/month · captured " + row.observed_at.slice(0, 10) + ". ");
-    const source = addText(item, "a", "Official pricing page");
-    source.href = row.url;
+    const hasObs = row.cents != null || ["usage_based", "custom_quote", "performance_based"].includes(row.pricing_model);
+    const detail = hasObs ?
+      (row.plan ? " · " + row.plan : "") + " · " + pricingLabel(row) +
+      (row.observed_at ? " · checked " + row.observed_at.slice(0, 10) : "") :
+      " · possible competitor · no captured price";
+    const item = addText(list, "li", row.name + detail + ". ");
+    const source = addText(item, "a", sourceLinkLabel(row));
+    source.href = hasObs ? row.url : (row.citation || row.url);
     source.target = "_blank";
     source.rel = "noopener noreferrer";
-    if (row.previous) {
-      const previous = row.previous;
-      addText(item, "small", "Prior capture " + previous.observed_at.slice(0, 10) + " · " +
-        money(previous.cents) + "/month · " +
-        (previous.cents === row.cents ? "Same captured price" : "Price differs between captures"));
-    } else {
-      addText(item, "small", "First capture");
+    if (row.summary && row.cents == null) addText(item, "small", row.summary);
+    if (row.previous && row.previous.cents != null && row.cents != null) {
+      addText(item, "small", "Prior capture " + row.previous.observed_at.slice(0, 10) + " · " +
+        money(row.previous.cents) + "/month · " +
+        (row.previous.cents === row.cents ? "Same captured price" : "Price differs between captures"));
     }
     if (row.scope) addText(item, "small", row.scope);
   }
   container.append(list);
 }
+const KIND_LABELS = {
+  historical: "Historical & anomalies",
+  reviews: "Review breakdown",
+  competitors: "Competitor positioning",
+  scenario: "What-if scenario",
+  forecast: "MRR forecast",
+  diagnosis: "Multi-source diagnosis",
+};
 
 function renderReport(result) {
-  const record = result.comparison;
-  let explanation = "";
-  if (record) {
-    const {before, after, delta_cents: delta, delta_percent: percent} = record;
-    explanation = "MRR went from " + money(before.mrr_cents) + " in " + before.month + " to " +
-      money(after.mrr_cents) + " in " + after.month + ". It " +
-      (delta ? (delta < 0 ? "fell" : "rose") + " by " + money(Math.abs(delta)) +
-      (percent === null ? "" : " (" + Math.abs(percent) + "%)") : "stayed flat") + ".";
+  const pill = byId("question-kind");
+  if (pill) {
+    const label = KIND_LABELS[result.question_kind];
+    pill.textContent = label || "";
+    pill.hidden = !label;
   }
-  if (result.scenario) {
-    const {from, projected_cents: projected, basis_points: points} = result.scenario;
-    explanation = "Using " + from.month + " MRR of " + money(from.mrr_cents) +
-      ", a hypothetical " + Math.abs(points / 100) + "% " + (points < 0 ? "decrease" : "increase") +
-      " gives " + money(projected) + " in MRR. This calculation assumes the percentage you specified.";
-  }
-  if (result.reviews?.length) {
-    const relevant = record ? result.reviews.filter(row => [record.before.month, record.after.month].includes(row.month)) : result.reviews;
-    const review = relevant.at(-1) || result.reviews.at(-1);
-    const top = Object.entries(review.topics).sort((left, right) => right[1] - left[1])[0];
-    const prefix = relevant.length ? "" : "The uploaded reviews cover different months from these MRR observations. ";
-    explanation += (explanation ? " " : "") + prefix + "In " + review.month + ", " + review.negative +
-      " of " + review.total + " uploaded reviews were classified negative." +
-      (top ? " The most frequent recorded theme in that group was " + top[0] + " (" + top[1] + ")." : "");
-    if (relevant.length > 1) {
-      const earlier = relevant.at(-2);
-      explanation += " In " + earlier.month + ", " + earlier.negative + " of " + earlier.total +
-        " reviews were classified negative.";
+  byId("data-answer").textContent = result.answer || "No answer was returned.";
+  const noteBox = byId("answer-assumptions");
+  if (noteBox) {
+    noteBox.replaceChildren();
+    const assumptions = result.assumptions || [];
+    noteBox.hidden = !assumptions.length;
+    if (assumptions.length) {
+      addText(noteBox, "strong", "Assumptions & context");
+      const ul = document.createElement("ul");
+      for (const item of assumptions) addText(ul, "li", item);
+      noteBox.append(ul);
     }
   }
-  const competitors = result.competitors || [];
-  if (result.monthly_cents != null && !explanation) {
-    explanation = "Your workspace’s listed plan is " + money(result.monthly_cents) +
-      "/month. The benchmark uses published USD monthly prices for the listed plans.";
-  }
-  byId("data-answer").textContent = result.error || explanation;
-  byId("answer-title").textContent = result.error ? "Analysis status" :
-    result.scenario ? "What-if projection" : result.comparison || result.reviews?.length ?
-    "What the data shows" : "Competitor price comparison";
-  byId("review-detail").textContent = !result.error && record ? "Revenue totals show the change. Cancellations, downgrades and other causes require a billing breakdown." : "";
-  renderCompetitors(byId("competitor-evidence"), competitors);
+  renderCompetitors(byId("competitor-evidence"), result.competitors || []);
   byId("data-result").hidden = false;
-  report = result.charts || (result.chart ? {scenario: result.chart} : {});
+  report = result.charts || {};
   const choice = byId("data-chart-choice");
   choice.replaceChildren();
   for (const [id, value] of Object.entries(report)) choice.add(new Option(value.label, id));
   byId("chart-control").hidden = choice.options.length < 2;
   choice.value = result.selected_chart || Object.keys(report)[0] || "";
   choice.onchange();
-  message("chart-basis", Object.keys(report).length ?
-    "Open Chart values for the numbers used." : "");
+  message("chart-basis", Object.keys(report).length ? "Open Chart values for the numbers used." : "");
   printSources(byId("used-sources"), result.sources || {});
   showTools("data-trace", [...(result.trace || []), ...(Object.keys(report).length ?
-    [{tool: "Chart renderer", detail: "Rendered supplied values as a trend or comparison", status: "completed"}] : [])]);
+    [{tool: "Chart renderer", detail: "Rendered calculated evidence", status: "completed"}] : [])]);
 }
-
 byId("data-chart-choice").onchange = () => {
   const chart = report[byId("data-chart-choice").value];
   if (chart) plot(byId("data-chart"), chart);
   else byId("data-chart").hidden = true;
 };
-window.askImported = async (prompt, benchmark) => {
-  message("data-error");
+window.askWorkspace = async prompt => {
   byId("data-result").hidden = true;
-  renderReport(await request("/api/analyze", {question: prompt, benchmark}));
+  renderReport(await request("/api/analyze", {question: prompt, previous_question: previousQuestion}));
+  previousQuestion = prompt;
 };
-
 function showKeyStatus(status) {
   byId("gemini-status").textContent = status.gemini;
   byId("openai-status").textContent = status.openai;
